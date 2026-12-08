@@ -29,7 +29,7 @@ export class Processor {
     Object.assign(this, { books, work, skills, providerFor, waitCheck, now, rand, log });
     this.breaker = null; // { since, until, wait, code }
     this.waits = new Map(); // book id -> why its next unit has not started
-    this.current = null; // { book, unit } while a call runs
+    this.current = null; // { book, unit, ctrl, canceled } while a call runs
     this.running = false;
     this.wakeUp = null;
     this.queue = Promise.resolve(); // steps run one after another, so calls can never overlap
@@ -93,7 +93,9 @@ export class Processor {
     for (const book of this.activeBooks()) {
       const plan = this.work.plan(book.id);
       if (!plan) continue;
-      if (plan.units.find((u) => u.id === plan.bookUnit)?.status === 'done') { this.finishBook(book); continue; }
+      // Finished when nothing is left to run: done, or canceled when some parts were left unwritten.
+      // Failed units keep the book open (they can be tried again).
+      if (plan.units.every((u) => u.status === 'done' || u.status === 'canceled')) { this.finishBook(book, plan); continue; }
       const next = this.nextUnit(plan, now);
       if (!next.unit) { if (next.soonest) soonest = Math.min(soonest ?? Infinity, next.soonest); this.waits.delete(book.id); continue; }
       const provider = this.providerFor(book.method);
@@ -110,9 +112,17 @@ export class Processor {
     return { sleep: soonest ? Math.min(IDLE_MS * 15, soonest - now) : IDLE_MS };
   }
 
-  finishBook(book) {
-    this.books.update(book.id, (b) => { b.status = 'done'; b.doneAt = new Date(this.now()).toISOString(); });
+  finishBook(book, plan) {
+    const canceled = plan.units.some((u) => u.status === 'canceled');
+    this.books.update(book.id, (b) => { b.status = canceled ? 'canceled' : 'done'; b.doneAt = new Date(this.now()).toISOString(); });
     this.waits.delete(book.id);
+  }
+
+  /** Stops the call running for a book, if any. Its unit is left as the caller set it. */
+  cancel(bookId) {
+    if (this.current?.book !== bookId) return;
+    this.current.canceled = true;
+    this.current.ctrl.abort();
   }
 
   async run(book, plan, unit, provider) {
@@ -126,8 +136,9 @@ export class Processor {
     }
     unit.status = 'running';
     this.work.savePlan(book.id);
-    this.current = { book: book.id, unit: unit.id };
     const ctrl = new AbortController();
+    const cur = { book: book.id, unit: unit.id, ctrl, canceled: false };
+    this.current = cur;
     const timer = setTimeout(() => ctrl.abort(), (book.method.timeoutSec || 600) * 1000);
     try {
       const results = this.work.results(book.id, unit.deps);
@@ -146,13 +157,16 @@ export class Processor {
       });
       this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: true, model: answer.model || '', ms, tokens: answer.usage || null, raw: answer.raw });
       unit.status = 'done';
+      unit.skillVersion = skill.version;
       delete unit.retryAt;
       delete unit.fail;
       delete unit.hint;
       this.work.savePlan(book.id);
       this.breaker = null;
     } catch (e) {
-      this.failure(book, plan, unit, ctrl.signal.aborted && !(e instanceof ProviderError) ? new ProviderError('transient', 'timeout') : e, started);
+      // Canceled: the try is kept in the log; the unit stays as the cancel left it.
+      if (cur.canceled) this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: false, kind: 'canceled', code: 'canceled', ms: this.now() - started });
+      else this.failure(book, plan, unit, ctrl.signal.aborted && !(e instanceof ProviderError) ? new ProviderError('transient', 'timeout') : e, started);
     } finally {
       clearTimeout(timer);
       this.current = null;

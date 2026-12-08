@@ -6,6 +6,11 @@
 //   combine.md   one part, from the notes of its pieces or the summaries of its sub-parts
 //   book.md      the whole book, from the summaries of its top parts
 // The skills that come with the app are in skills/; your own go in data/skills/.
+//
+// A skill may name a register in its front matter (register: notes). registers.json, next to the skill
+// folders, holds each register's instruction per output language (and a default for the others); it is
+// put where the skill writes {{register}}. The skills stay in English; registers.json is where the
+// examples in other languages live, because some models need to see the endings to write them.
 import fs from 'node:fs';
 import path from 'node:path';
 import { OUTPUTS } from './outputs.js';
@@ -25,7 +30,7 @@ export function parseFrontMatter(src) {
   return { meta, body: m[2].trim() };
 }
 
-function load(dir, source) {
+function load(dir, source, registers) {
   let main;
   try { main = parseFrontMatter(fs.readFileSync(path.join(dir, 'skill.md'), 'utf8')); } catch { return null; }
   const { meta, body } = main;
@@ -45,20 +50,43 @@ function load(dir, source) {
     ...(Number.isInteger(maxOut) && maxOut > 0 && { maxOutputTokens: maxOut }),
     system: body,
     prompts,
+    register: registers[meta.register] || null,
   };
 }
 
 export class Skills {
-  /** dirs: [{ dir, source: 'app' | 'user' }], the app's first; a user skill with an app skill's name is left out. */
-  constructor(dirs) { this.dirs = dirs; }
+  /**
+   * dirs: [{ dir, source: 'app' | 'user' }], the app's first; a user skill with an app skill's name is left out.
+   * overrides(): register texts changed on the settings page, { name: { language: text } }; they win over the files.
+   */
+  constructor(dirs, overrides = () => ({})) { this.dirs = dirs; this.overrides = overrides; }
+
+  /** The registers of the files: a name from the app's folder keeps the app's texts. */
+  fileRegisters() {
+    const out = {};
+    for (const { dir } of this.dirs) {
+      let r = {};
+      try { r = JSON.parse(fs.readFileSync(path.join(dir, 'registers.json'), 'utf8')); } catch { /* none */ }
+      for (const [name, langs] of Object.entries(r)) if (!out[name] && langs && typeof langs === 'object') out[name] = langs;
+    }
+    return out;
+  }
+
+  /** The registers in use: the files' texts with the settings page's changes on top, language by language. */
+  registers() {
+    const out = structuredClone(this.fileRegisters());
+    for (const [name, langs] of Object.entries(this.overrides() || {})) out[name] = { ...(out[name] || {}), ...langs };
+    return out;
+  }
 
   list() {
     const out = new Map();
+    const registers = this.registers();
     for (const { dir, source } of this.dirs) {
       let names = [];
       try { names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { /* no folder */ }
       for (const n of names.sort()) {
-        const s = load(path.join(dir, n), source);
+        const s = load(path.join(dir, n), source, registers);
         if (s && !out.has(s.name)) out.set(s.name, s);
       }
     }

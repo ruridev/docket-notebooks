@@ -13,7 +13,7 @@ export class Runs {
     Object.assign(this, { books, work, skills, processor, methods });
   }
 
-  /** Where a book stands, in one word: draft, unreadable, queued, running, memory_wait, server_wait, paused, has_failures, done. */
+  /** Where a book stands, in one word: draft, unreadable, queued, running, memory_wait, server_wait, paused, has_failures, done, canceled. */
   state(book, plan = this.work.plan(book.id)) {
     if (book.status !== 'running') return book.status;
     const wait = this.processor.waits.get(book.id);
@@ -27,33 +27,118 @@ export class Runs {
     return plan ? { done: plan.units.filter((u) => u.status === 'done').length, total: plan.units.length } : null;
   }
 
-  /** Each part's state: done, running, failed, partial (some of its units done) or pending. */
-  nodeStates(plan) {
+  /** The units of a part ('book' for the whole book: the units with no part). */
+  unitsOf(plan, node) {
+    return plan.units.filter((u) => (node === 'book' ? u.node === null : u.node === node));
+  }
+
+  /** The unit whose result is the part's summary. */
+  finalUnit(plan, node) {
+    const id = node === 'book' ? plan.bookUnit : plan.final[node];
+    return plan.units.find((u) => u.id === id) || null;
+  }
+
+  /** The skill version a done unit was written with (results from before it was kept on the unit are read). */
+  versionOf(bookId, unit) {
+    if (unit.skillVersion === undefined) unit.skillVersion = this.work.result(bookId, unit.id)?.skillVersion ?? null;
+    return unit.skillVersion;
+  }
+
+  /**
+   * Each part's state: done, old (done with an earlier version of the skill), running, failed, partial
+   * (some of its units done) or pending. A part being written again keeps its summary until the new one is in.
+   */
+  nodeStates(book, plan = this.work.plan(book.id)) {
     if (!plan) return {};
-    const byNode = new Map();
-    for (const u of plan.units) if (u.node) (byNode.get(u.node) || byNode.set(u.node, []).get(u.node)).push(u);
+    const current = this.skills.get(book.method?.skill)?.version;
     const out = {};
-    for (const [node, units] of byNode) {
-      const fin = units.find((u) => u.id === plan.final[node]);
-      out[node] = fin?.status === 'done' ? 'done'
-        : units.some((u) => u.status === 'failed') ? 'failed'
-          : units.some((u) => u.status === 'running') ? 'running'
-            : units.some((u) => u.status === 'done') ? 'partial' : 'pending';
+    const nodes = new Set([...plan.units.map((u) => u.node).filter(Boolean), ...(plan.bookUnit ? ['book'] : [])]);
+    for (const node of nodes) {
+      const units = this.unitsOf(plan, node);
+      const fin = this.finalUnit(plan, node);
+      out[node] = units.some((u) => u.status === 'failed') ? 'failed'
+        : units.some((u) => u.status === 'running') ? 'running'
+          : fin?.status === 'done' ? (current && this.versionOf(book.id, fin) < current ? 'old' : 'done')
+            : units.some((u) => u.status === 'canceled') ? 'canceled'
+              : units.some((u) => u.status === 'done') ? 'partial' : 'pending';
     }
-    if (plan.bookUnit) out.book = plan.units.find((u) => u.id === plan.bookUnit).status === 'done' ? 'done' : 'pending';
     return out;
   }
 
+  /** A part's summary for the reading page: the latest result, the skill's current version, and whether it is being written again. */
+  node(id, node) {
+    const book = this.books.get(id);
+    const plan = this.work.plan(id);
+    if (!book || !plan) return { status: 404, body: { error: 'not_found' } };
+    const fin = this.finalUnit(plan, node);
+    if (!fin) return { status: 404, body: { error: 'not_found' } };
+    const r = this.work.result(id, fin.id);
+    const writing = this.unitsOf(plan, node).some((u) => u.status !== 'done');
+    return { status: 200, body: {
+      result: r && { output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill, skillVersion: r.skillVersion,
+        language: r.language, at: r.at, ms: r.ms, inputTokens: r.inputTokens, outputTokens: r.outputTokens, rev: r.rev, hint: r.hint },
+      skillVersion: this.skills.get(book.method.skill)?.version ?? null,
+      writing,
+    } };
+  }
+
+  /** Every try of a part's units, newest first, raw answers included. */
+  attempts(id, node) {
+    const plan = this.work.plan(id);
+    if (!plan) return { status: 404, body: { error: 'not_found' } };
+    const units = this.unitsOf(plan, node);
+    if (!units.length) return { status: 404, body: { error: 'not_found' } };
+    return { status: 200, body: { units: units.map((u) => ({ id: u.id, kind: u.kind, part: u.part || null, group: Boolean(u.group), status: u.status, attempts: this.work.attempts(id, u.id).reverse() })) } };
+  }
+
+  /**
+   * Writes a part again from the book's text with the same summary method: every unit of the part, the
+   * reason going in as a hint. The summary on show stays until the new one is in; the parts above it are
+   * not written again.
+   */
+  resummarize(id, node, reason) {
+    const book = this.books.get(id);
+    const plan = this.work.plan(id);
+    if (!book || !plan) return { status: 404, body: { error: 'not_found' } };
+    const units = this.unitsOf(plan, node);
+    if (!units.length) return { status: 404, body: { error: 'not_found' } };
+    if (units.some((u) => u.status === 'running')) return { status: 409, body: { error: 'running' } };
+    const hint = typeof reason === 'string' ? reason.trim().slice(0, 1000) : '';
+    for (const u of units) {
+      u.status = 'pending';
+      u.tries = 0;
+      delete u.fail;
+      delete u.retryAt;
+      if (hint && u.kind !== 'chunk') u.hint = hint; else delete u.hint;
+    }
+    this.work.savePlan(id);
+    if (book.status === 'done' || book.status === 'canceled') this.books.update(id, (b) => { b.status = 'running'; delete b.doneAt; });
+    this.processor.wake();
+    return { status: 200, body: { ok: true } };
+  }
+
   /** The list row and the book page get these on top of the book's own fields. */
-  describe(book) {
+  describe(summary) {
+    // The list passes a book's summary fields; the method needed to compare versions is in book.json.
+    const book = summary.method ? summary : this.books.get(summary.id) || summary;
     const plan = this.work.plan(book.id);
-    return { state: this.state(book, plan), progress: this.progress(plan) };
+    return {
+      state: this.state(book, plan),
+      progress: this.progress(plan),
+      // Some part was written with an earlier skill version and can be summarized again.
+      hasOld: Boolean(plan && book.method && this.oldUnits(book, plan).length),
+    };
   }
 
   /** The book page also gets each part's state and, while the next unit waits, why. */
   details(book) {
     const plan = this.work.plan(book.id);
-    return { nodes: this.nodeStates(plan), wait: this.processor.waits.get(book.id) || null };
+    return {
+      nodes: this.nodeStates(book, plan),
+      wait: this.processor.waits.get(book.id) || null,
+      // How many units "write the old parts again" would run; 0 hides it.
+      oldUnits: plan && book.method ? this.oldUnits(book, plan).length : 0,
+    };
   }
 
   start(id, methodId) {
@@ -105,7 +190,67 @@ export class Runs {
     return { status: 200, body: { ok: true } };
   }
 
+  /**
+   * The units to write again so that no summary is left from an earlier skill version: every done unit
+   * written with an older version, and every unit that reads from one of those (the parts above, up to the
+   * book summary). Running them in their usual order writes the parts first and the book summary last.
+   */
+  oldUnits(book, plan) {
+    const current = this.skills.get(book.method?.skill)?.version;
+    if (!current) return [];
+    const again = new Set(plan.units.filter((u) => u.status === 'done' && this.versionOf(book.id, u) < current).map((u) => u.id));
+    let grew = again.size > 0;
+    while (grew) {
+      grew = false;
+      for (const u of plan.units) if (!again.has(u.id) && u.deps.some((d) => again.has(d))) { again.add(u.id); grew = true; }
+    }
+    return plan.units.filter((u) => again.has(u.id));
+  }
+
+  /** Writes again every part made with an earlier skill version, bottom up (see oldUnits). */
+  resummarizeOld(id) {
+    const book = this.books.get(id);
+    const plan = this.work.plan(id);
+    if (!book || !plan) return { status: 404, body: { error: 'not_found' } };
+    const units = this.oldUnits(book, plan);
+    if (!units.length) return { status: 409, body: { error: 'nothing' } };
+    if (units.some((u) => u.status === 'running')) return { status: 409, body: { error: 'running' } };
+    for (const u of units) { u.status = 'pending'; u.tries = 0; delete u.fail; delete u.retryAt; delete u.hint; }
+    this.work.savePlan(id);
+    if (book.status === 'done' || book.status === 'canceled') this.books.update(id, (b) => { b.status = 'running'; delete b.doneAt; });
+    this.processor.wake();
+    return { status: 200, body: { units: units.length } };
+  }
+
+  /**
+   * Cancels a book's summary for good: the running call is stopped, every part that had a summary keeps
+   * it, and units that never ran are left canceled. There is no resuming; writing a part again still works.
+   */
+  cancel(id) {
+    const book = this.books.get(id);
+    const plan = this.work.plan(id);
+    if (!book || !plan) return { status: 404, body: { error: 'not_found' } };
+    if (!['running', 'paused'].includes(book.status)) return { status: 409, body: { error: 'state' } };
+    for (const u of plan.units) {
+      if (u.status !== 'pending' && u.status !== 'running' && u.status !== 'failed') continue;
+      const had = this.work.result(id, u.id);
+      u.status = had ? 'done' : 'canceled';
+      if (had) u.skillVersion = had.skillVersion ?? null;
+      delete u.retryAt; delete u.fail; delete u.hint;
+    }
+    this.work.savePlan(id);
+    this.processor.cancel(id);
+    this.processor.waits.delete(id);
+    const left = plan.units.some((u) => u.status === 'canceled');
+    this.books.update(id, (b) => { b.status = left ? 'canceled' : 'done'; b.doneAt = new Date().toISOString(); });
+    return { status: 200, body: { ok: true } };
+  }
+
   async route(req, pathname, body) {
+    const c = pathname.match(/^\/api\/books\/([^/]+)\/cancel$/);
+    if (c && req.method === 'POST') return this.cancel(c[1]);
+    const o = pathname.match(/^\/api\/books\/([^/]+)\/resummarize-old$/);
+    if (o && req.method === 'POST') return this.resummarizeOld(o[1]);
     if (pathname === '/api/methods' && req.method === 'GET') {
       return { status: 200, body: { methods: this.methods().map(({ id, name, description }) => ({ id, name, description })) } };
     }
@@ -114,8 +259,11 @@ export class Runs {
       if (m[2] === 'start') return this.start(m[1], (await body())?.method);
       return this.setPaused(m[1], m[2] === 'pause');
     }
-    const r = pathname.match(/^\/api\/books\/([^/]+)\/nodes\/([\w]+)\/retry$/);
-    if (r && req.method === 'POST') return this.retry(r[1], r[2]);
+    const r = pathname.match(/^\/api\/books\/([^/]+)\/nodes\/(\w+)(?:\/(retry|resummarize|attempts))?$/);
+    if (r && !r[3] && req.method === 'GET') return this.node(r[1], r[2]);
+    if (r?.[3] === 'attempts' && req.method === 'GET') return this.attempts(r[1], r[2]);
+    if (r?.[3] === 'retry' && req.method === 'POST') return this.retry(r[1], r[2]);
+    if (r?.[3] === 'resummarize' && req.method === 'POST') return this.resummarize(r[1], r[2], (await body())?.reason);
     return null;
   }
 }

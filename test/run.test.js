@@ -30,3 +30,4 @@ test('a started book runs to done with every part done; pausing before the start
   assert.equal((await s.call('/api/books')).data.books[0].state, 'done');
   assert.equal((await s.call(`/api/books/${id}/nodes/n1/retry`, { method: 'POST' })).status, 409);
 });
+

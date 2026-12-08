@@ -46,7 +46,7 @@ let books = null; // [{ id, title, status }]
 let book = null; // the open book: { id, title, status, toc }
 let modal = null; // { type: 'add', busy, error }
 let methods = null; // [{ id, name, description }]
-const ui = { node: null, method: null, startError: '' };
+const ui = { node: null, method: null, startError: '', loaded: null, summary: null };
 
 const route = () => {
   const h = location.hash.replace(/^#/, '');
@@ -65,7 +65,7 @@ function renderBooks() {
   if (!books) { main.innerHTML = ''; return; }
   if (!books.length) { main.innerHTML = `<div class="page"><p class="empty">${esc(tr('noBooks'))}</p></div>`; return; }
   main.innerHTML = `<div class="page"><div class="blist">${books.map((b) => `<a class="brow" href="#book/${esc(b.id)}">
-    <span class="btitle">${esc(b.title)}</span>
+    <span class="btitle">${esc(b.title)}${b.hasOld ? ` <span class="badge">${esc(tr('canRedo'))}</span>` : ''}</span>
     ${b.progress ? bar(b.progress, b.state === 'done') : ''}
     <span class="bstate st-${esc(b.state)}">${esc(tr(`st_${b.state}`))}</span></a>`).join('')}</div></div>`;
 }
@@ -91,19 +91,77 @@ function waitText(w) {
   return '';
 }
 
+// ---------- reading a summary ----------
+// Summaries are drawn from their parts as text (esc), never as HTML from the model.
+
+/** A little Markdown, for skills with free-form notes: headings, lists (two levels) and paragraphs. */
+function markdownHtml(src) {
+  const out = [];
+  let list = null; // 'ul' while inside a list
+  const close = () => { if (list) { out.push('</li></ul>'); list = null; } };
+  for (const raw of String(src).split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    const li = /^(\s*)[-*]\s+(.*)$/.exec(line);
+    if (h) { close(); out.push(`<h2>${esc(h[1])}</h2>`); continue; }
+    if (li && li[1].length >= 2 && list) { out.push(`<ul class="sub"><li>${esc(li[2])}</li></ul>`); continue; }
+    if (li) { if (list) out.push('</li><li>'); else { out.push('<ul class="pts"><li>'); list = 'ul'; } out.push(esc(li[2])); continue; }
+    if (!line.trim()) { close(); continue; }
+    close();
+    out.push(`<p>${esc(line)}</p>`);
+  }
+  close();
+  return out.join('');
+}
+
+function summaryHtml(output, d) {
+  if (output === 'markdown') return markdownHtml(d.body);
+  const lead = (d.lead || []).map((p) => `<p class="lead">${esc(p)}</p>`).join('');
+  if (output === 'outline') return `${lead}${d.points?.length ? `<ul class="pts">${d.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;
+  const sections = (d.sections || []).map((s) => `${s.heading ? `<h2>${esc(s.heading)}</h2>` : ''}<ul class="pts">${s.points.map((p) => `<li>${esc(p.text)}${p.details.length ? `<ul class="sub">${p.details.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>`).join('');
+  const terms = d.terms?.length ? `<h2>${esc(tr('termsTitle'))}</h2><dl class="terms">${d.terms.map((t) => `<dt>${esc(t.term)}</dt><dd>${esc(t.text)}</dd>`).join('')}</dl>` : '';
+  const limits = d.limits?.length ? `<h2>${esc(tr('limitsTitle'))}</h2><ul class="pts">${d.limits.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '';
+  return `${lead}${sections}${terms}${limits}${d.closing ? `<p class="closing">${esc(d.closing)}</p>` : ''}`;
+}
+
+/** The selected part's summary, read once per selection (reloading the page reads it again). */
+async function loadNode() {
+  const key = `${book.id}/${ui.node}`;
+  if (ui.loaded === key) return;
+  ui.loaded = key;
+  ui.summary = null;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/nodes/${encodeURIComponent(ui.node)}`);
+  if (ui.loaded !== key) return;
+  ui.summary = r.ok ? r.data : { result: null };
+  renderBook();
+}
+
 function nodePane() {
   const isBook = ui.node === 'book';
   const n = isBook ? null : findNode(book.toc.nodes, ui.node);
   const title = isBook ? tr('bookSummary') : nodeTitle(n);
   const st = isBook ? book.nodes.book : n.skip ? 'skip' : book.nodes[n.id] || 'empty';
-  let line = tr(`n_${st}`);
+  if (!['skip', 'empty'].includes(st)) loadNode();
+  const s = ui.loaded === `${book.id}/${ui.node}` ? ui.summary : null;
+  const result = s?.result;
+  let line = tr(`n_${st === 'old' ? 'done' : st}`);
   if (st === 'pending' || st === 'partial') {
     if (book.status === 'paused') line = tr('n_paused');
     else if (book.wait) line = waitText(book.wait);
     else if (book.state === 'queued') line = tr('n_queued');
   }
-  return `<div class="article"><h1>${esc(title)}</h1><p class="state-line${st === 'failed' ? ' err' : ''}">${esc(line)}</p>
-    ${st === 'failed' ? `<p><button class="btn" type="button" data-act="retry">${esc(tr('retry'))}</button></p>` : ''}</div>`;
+  const tools = !['skip', 'empty'].includes(st) ? `<div class="foot2">
+      ${st === 'failed' ? `<button class="btn btn-sm" type="button" data-act="retry">${esc(tr('retry'))}</button>` : ''}
+      <button class="btn btn-sm" type="button" data-act="attempts">${esc(tr('attempts'))}</button>
+      ${result && !s.writing ? `<button class="btn btn-sm" type="button" data-act="resum">${esc(tr('resummarize'))}</button>` : ''}</div>` : '';
+  if (!result) {
+    return `<div class="article"><h1>${esc(title)}</h1><p class="state-line${st === 'failed' ? ' err' : ''}">${esc(line)}</p>${tools}</div>`;
+  }
+  // Said only when it matters: an older skill version, or a new summary on its way.
+  const notes = [];
+  if (s.writing) notes.push(`<p class="state-line${st === 'failed' ? ' err' : ''}">${esc(st === 'failed' ? tr('n_failed') : tr('rewriting'))}</p>`);
+  else if (s.skillVersion && result.skillVersion < s.skillVersion) notes.push(`<p class="old-line">${esc(tr('oldVersion'))}</p>`);
+  return `<div class="article"><h1>${esc(title)}</h1>${notes.join('')}<div class="summary">${summaryHtml(result.output, result.data)}</div>${tools}</div>`;
 }
 
 function startPane() {
@@ -127,7 +185,9 @@ function renderBook() {
   if (started()) {
     $('#hdrTools').innerHTML = `${book.progress ? bar(book.progress, book.status === 'done') : ''}
       ${book.status === 'running' ? `<button class="btn" type="button" data-act="pause">${esc(tr('pause'))}</button>` : ''}
-      ${book.status === 'paused' ? `<button class="btn" type="button" data-act="resume">${esc(tr('resume'))}</button>` : ''}`;
+      ${book.status === 'paused' ? `<button class="btn" type="button" data-act="resume">${esc(tr('resume'))}</button>` : ''}
+      ${book.oldUnits ? `<button class="btn" type="button" data-act="resumOld">${esc(tr('resumOld'))}</button>` : ''}
+      ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}`;
   }
   if (started() && !ui.node) ui.node = 'book';
   const bookRow = started() ? `<ul class="tree"><li><button type="button" class="node top${ui.node === 'book' ? ' sel' : ''}" data-node="book"><span class="dot ${esc(book.nodes.book || '')}"></span><span class="t">${esc(tr('bookSummary'))}</span></button></li></ul>` : '';
@@ -154,8 +214,110 @@ async function startBook() {
 }
 
 async function bookAction(path, body) {
+  ui.loaded = null;
   const r = await api(`/api/books/${encodeURIComponent(book.id)}/${path}`, { method: 'POST', body });
   if (!r.ok) toast(tr('failed'));
+  await loadBook(book.id);
+  renderBook();
+}
+
+// ---------- attempts and writing a part again ----------
+const minSec = (ms) => (ms >= 60_000 ? tr('minSec', { m: Math.floor(ms / 60_000), s: Math.round((ms % 60_000) / 1000) }) : tr('sec', { s: Math.round(ms / 1000) }));
+const when = (iso) => new Date(iso).toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+async function openAttempts() {
+  modal = { type: 'attempts', units: null };
+  renderDialog();
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/nodes/${encodeURIComponent(ui.node)}/attempts`);
+  if (modal?.type !== 'attempts') return;
+  modal.units = r.data.units || [];
+  renderDialog();
+}
+
+function attemptsBody() {
+  const result = ui.summary?.result;
+  const about = result ? `<dl class="about">
+      <dt>${esc(tr('aboutMethod'))}</dt><dd>${esc(result.method)}</dd>
+      <dt>${esc(tr('f_model'))}</dt><dd>${esc(result.model || '-')}</dd>
+      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(tr('skillVer', { name: result.skill, v: result.skillVersion }))}</dd>
+      <dt>${esc(tr('aboutAt'))}</dt><dd>${esc(when(result.at))}</dd>
+      <dt>${esc(tr('aboutTook'))}</dt><dd>${esc(minSec(result.ms))}</dd>
+      ${result.hint ? `<dt>${esc(tr('aboutHint'))}</dt><dd>${esc(result.hint)}</dd>` : ''}
+    </dl>` : '';
+  if (!modal.units) return about;
+  const name = (u) => (u.kind === 'chunk' ? tr('unitPiece', { k: u.part[0], n: u.part[1] }) : u.group ? tr('unitGroup') : tr('unitWhole'));
+  const many = modal.units.length > 1;
+  return `${about}${modal.units.map((u) => `<section class="att-unit">${many ? `<h3>${esc(name(u))}</h3>` : ''}
+    ${u.attempts.length ? u.attempts.map((a) => `<div class="att">
+      <div class="att-head"><span class="${a.ok ? 'ok' : 'err'}">${esc(a.ok ? tr('attOk') : tr('attFail', { code: a.code || a.kind || '' }))}</span><span class="muted">${esc(when(a.at))}</span><span class="muted">${esc(minSec(a.ms || 0))}</span></div>
+      ${a.message && !a.ok ? `<p class="att-msg">${esc(a.message)}</p>` : ''}
+      ${a.raw ? `<details><summary>${esc(tr('rawAnswer'))}</summary><pre>${esc(a.raw)}</pre></details>` : ''}
+    </div>`).join('') : `<p class="muted">${esc(tr('noAttempts'))}</p>`}</section>`).join('')}`;
+}
+
+function renderDialog() {
+  if (!modal) { $('#modal').innerHTML = ''; return; }
+  if (modal.type === 'add') return renderAdd();
+  const head = (title) => `<div class="dlg-head"><h2>${esc(title)}</h2><span class="grow"></span><button class="btn btn-sm" type="button" data-act="close">${esc(tr('close'))}</button></div>`;
+  if (modal.type === 'attempts') {
+    $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg att-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('attempts'))}">${head(tr('attempts'))}<div class="dlg-body">${attemptsBody()}</div></section></div>`;
+    return;
+  }
+  if (modal.type === 'cancel') {
+    $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('cancelRun'))}" id="cancelForm">
+      ${head(tr('cancelRun'))}<div class="dlg-body">
+        <p class="help">${esc(tr('cancelHelp'))}</p>
+        <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancelRun'))}</button></div>
+      </div></form></div>`;
+    return;
+  }
+  if (modal.type === 'resumOld') {
+    $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('resumOld'))}" id="resumOldForm">
+      ${head(tr('resumOld'))}<div class="dlg-body">
+        <p class="help">${esc(tr('resumOldHelp', { n: book.oldUnits }))}</p>
+        <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('resummarize'))}</button></div>
+      </div></form></div>`;
+    return;
+  }
+  // Writing the part again: an optional reason, given to the model as a hint.
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('resummarize'))}" id="resumForm">
+    ${head(tr('resummarize'))}<div class="dlg-body">
+      <p class="help">${esc(tr('resumHelp'))}</p>
+      <label class="field">${esc(tr('resumReason'))}<textarea id="resumReason" maxlength="1000" rows="3"></textarea></label>
+      <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('resummarize'))}</button></div>
+    </div></form></div>`;
+}
+
+async function submitCancel() {
+  modal.busy = true;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/cancel`, { method: 'POST' });
+  modal = null;
+  renderDialog();
+  if (!r.ok) toast(tr('failed'));
+  ui.loaded = null;
+  await loadBook(book.id);
+  renderBook();
+}
+
+async function submitResumOld() {
+  modal.busy = true;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/resummarize-old`, { method: 'POST' });
+  modal = null;
+  renderDialog();
+  if (!r.ok) toast(tr(r.data.error === 'running' ? 'resumOldBusy' : 'failed'));
+  ui.loaded = null;
+  await loadBook(book.id);
+  renderBook();
+}
+
+async function submitResum() {
+  modal.busy = true;
+  const reason = $('#resumReason').value;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/nodes/${encodeURIComponent(ui.node)}/resummarize`, { method: 'POST', body: { reason } });
+  modal = null;
+  renderDialog();
+  if (!r.ok) toast(tr('failed'));
+  ui.loaded = null;
   await loadBook(book.id);
   renderBook();
 }
@@ -196,8 +358,8 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['methods', 'methods'], ['connections', 'connections'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['methods', 'connections', 'memory']; // panes saved with the Save button; the rest apply at once
+const PANES = [['methods', 'methods'], ['connections', 'connections'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
+const SAVED_PANES = ['methods', 'connections', 'registers', 'memory']; // panes saved with the Save button; the rest apply at once
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -278,6 +440,35 @@ function connectionsPane() {
     <p><button class="btn" type="button" data-act="addConnection">+ ${esc(tr('addConnection'))}</button></p>${form}`;
 }
 
+/** Registers: each language's instruction, the file's text unless changed here. A text set back to the file's is no change. */
+function registersPane() {
+  const files = sd.registerFiles || {};
+  const mine = sd.settings.registers || {};
+  const names = [...new Set([...Object.keys(files), ...Object.keys(mine)])];
+  const langName = (l) => (l === 'default' ? tr('reg_default') : LANG_NAMES[l] || l);
+  const blocks = names.map((name) => {
+    const langs = [...new Set(['default', ...Object.keys(files[name] || {}), ...Object.keys(mine[name] || {})])];
+    const rows = langs.map((l) => {
+      const changed = mine[name]?.[l] !== undefined;
+      const value = changed ? mine[name][l] : files[name]?.[l] || '';
+      return `<div class="form-row top"><label>${esc(langName(l))}</label><span class="reg-cell"><textarea rows="4" data-reg="${esc(name)}|${esc(l)}">${esc(value)}</textarea>
+        ${changed && files[name]?.[l] !== undefined ? `<button class="btn btn-sm" type="button" data-reg-reset="${esc(name)}|${esc(l)}">${esc(tr('reg_reset'))}</button>` : ''}</span></div>`;
+    }).join('');
+    const free = OUT_LANGS.filter((l) => l !== 'auto' && !langs.includes(l));
+    return `<h4>${esc(name)}</h4>${rows}${free.length ? `<div class="form-row"><label></label><span class="inline"><select data-reg-add-lang="${esc(name)}">${free.map((l) => opt(l, LANG_NAMES[l], '')).join('')}</select><button class="btn btn-sm" type="button" data-reg-add="${esc(name)}">${esc(tr('reg_add'))}</button></span></div>` : ''}`;
+  }).join('');
+  return `<h3>${esc(tr('registersPane'))}</h3><p class="help">${esc(tr('reg_help'))}</p>${blocks}`;
+}
+
+function setRegister(name, lang, text) {
+  const files = sd.registerFiles || {};
+  const mine = (sd.settings.registers ||= {});
+  if (text === undefined || text === (files[name]?.[lang] ?? null)) { if (mine[name]) delete mine[name][lang]; }
+  else (mine[name] ||= {})[lang] = text;
+  if (mine[name] && !Object.keys(mine[name]).length) delete mine[name];
+  sd.note = '';
+}
+
 function memoryPaneHtml() {
   const m = sd.settings.memory;
   return `<h3>${esc(tr('memoryPane'))}</h3>
@@ -304,6 +495,7 @@ function renderSettings(pane) {
   const langs = Object.entries(LANGS).map(([id, label]) => `<button type="button" class="radio${lang === id ? ' on' : ''}" role="radio" aria-checked="${lang === id}" data-lang-pick="${id}"><span class="ring"></span>${esc(label)}</button>`).join('');
   const body = pane === 'methods' ? methodsPane()
     : pane === 'connections' ? connectionsPane()
+    : pane === 'registers' ? registersPane()
       : pane === 'memory' ? memoryPaneHtml()
         : pane === 'theme'
           ? `<h3>${esc(tr('theme'))}</h3><p class="help">${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`
@@ -360,7 +552,7 @@ function settingsAction(act) {
   const st = sd.settings;
   switch (act) {
     case 'addMethod': {
-      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: 'off', skill: sd.skills[0]?.name || '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
+      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: 'off', skill: (sd.skills.find((k) => k.name === 'study-notes') || sd.skills[0])?.name || '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
       st.methods.push(m);
       sd.sel.method = m.id;
       break;
@@ -407,7 +599,7 @@ document.addEventListener('click', async (e) => {
   if (!e.target.closest('#userMenu')) $('#userMenu').open = false;
   const t = e.target.closest('button, a, [data-overlay]');
   if (!t) return;
-  if (t.matches('[data-overlay]')) { if (e.target === t && !modal?.busy) { modal = null; renderAdd(); } return; }
+  if (t.matches('[data-overlay]')) { if (e.target === t && !modal?.busy) { modal = null; renderDialog(); } return; }
   if (t.closest('#userMenu nav')) $('#userMenu').open = false;
   const d = t.dataset;
   if (d.themePick !== undefined) { window.docketTheme.apply(d.themePick); return render(); }
@@ -418,6 +610,8 @@ document.addEventListener('click', async (e) => {
     return render();
   }
   if (d.node && book) { ui.node = d.node; return renderBook(); }
+  if (d.regReset) { const [name, l] = d.regReset.split('|'); setRegister(name, l, undefined); return renderSettings('registers'); }
+  if (d.regAdd) { const l = $(`[data-reg-add-lang="${d.regAdd}"]`).value; setRegister(d.regAdd, l, ''); (sd.settings.registers[d.regAdd] ||= {})[l] = ''; return renderSettings('registers'); }
   if (d.selMethod) { sd.sel.method = d.selMethod; return renderSettings('methods'); }
   if (d.selConnection) { sd.sel.connection = d.selConnection; return renderSettings('connections'); }
   if (sd && ['addMethod', 'delMethod', 'addConnection', 'delConnection', 'checkConn', 'saveSettings'].includes(d.act)) return settingsAction(d.act);
@@ -428,22 +622,32 @@ document.addEventListener('click', async (e) => {
     case 'resume': return bookAction('resume');
     case 'retry': return bookAction(`nodes/${encodeURIComponent(ui.node)}/retry`);
     case 'add': modal = { type: 'add' }; return renderAdd();
-    case 'close': modal = null; return renderAdd();
+    case 'close': modal = null; return renderDialog();
+    case 'attempts': return openAttempts();
+    case 'resumOld': modal = { type: 'resumOld' }; return renderDialog();
+    case 'cancelAsk': modal = { type: 'cancel' }; return renderDialog();
+    case 'resum': modal = { type: 'resum' }; renderDialog(); return $('#resumReason').focus();
     case 'signOut': await api('/api/auth/logout', { method: 'POST' }); return location.reload();
     default:
   }
 });
 
-document.addEventListener('input', (e) => { if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false); });
+document.addEventListener('input', (e) => {
+  if (sd && e.target.dataset.reg) { const [name, l] = e.target.dataset.reg.split('|'); return setRegister(name, l, e.target.value); }
+  if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false);
+});
 document.addEventListener('change', (e) => { if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true); });
 
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }
+  if (e.target.id === 'cancelForm') { e.preventDefault(); if (!modal?.busy) submitCancel(); }
+  if (e.target.id === 'resumOldForm') { e.preventDefault(); if (!modal?.busy) submitResumOld(); }
+  if (e.target.id === 'resumForm') { e.preventDefault(); if (!modal?.busy) submitResum(); }
 });
 
 // Going to another page closes the add dialog, unless a file is being read (it then opens that book).
 window.addEventListener('hashchange', () => {
-  if (modal && !modal.busy) { modal = null; renderAdd(); }
+  if (modal && !modal.busy) { modal = null; renderDialog(); }
   render();
 });
 

@@ -91,8 +91,8 @@ function serveStatic(req, res, pathname) {
 
 const books = new Books(path.join(DATA_DIR, 'books'), { roots: allowedRoots() });
 const work = new Work(path.join(DATA_DIR, 'books'));
-const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }, { dir: path.join(DATA_DIR, 'skills'), source: 'user' }]);
 const settings = new Settings(path.join(DATA_DIR, 'settings.json'));
+const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }, { dir: path.join(DATA_DIR, 'skills'), source: 'user' }], () => settings.get().registers);
 const processor = new Processor({ books, work, skills, providerFor: makeProvider, waitCheck: (book, provider) => memoryWait(settings.get().memory, provider) });
 const runs = new Runs({ books, work, skills, processor, methods: () => listMethods(process.env, settings.methods()) });
 const settingsRoute = settingsRoutes(settings, { skills, memoryNow, makeConnection: (connection) => makeProvider({ connection, model: '' }) });

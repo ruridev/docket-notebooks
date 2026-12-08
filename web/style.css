@@ -63,6 +63,8 @@ button:disabled { cursor: default; opacity: .6; }
 .bstate.st-unreadable, .bstate.st-has_failures { color: var(--danger); }
 .bstate.st-memory_wait, .bstate.st-server_wait { color: var(--warn); }
 .bstate.st-done { color: var(--ok); }
+.bstate.st-canceled { color: var(--muted); }
+.badge { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); font-size: 11px; font-weight: 400; line-height: 18px; vertical-align: 2px; }
 .bstate.st-running { color: var(--accent); }
 .bar { grid-column: 2; display: block; width: 100%; height: 6px; border-radius: 3px; background: var(--lane); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); }
@@ -86,10 +88,40 @@ button:disabled { cursor: default; opacity: .6; }
 .dot.running { background: var(--accent); border-color: var(--accent); }
 .dot.partial { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border-color: var(--accent); }
 .dot.failed { background: var(--danger); border-color: var(--danger); }
+.dot.canceled { border-style: dashed; }
 .article { max-width: 760px; margin: 0 auto; }
 .article h1 { font-size: 24px; line-height: 1.35; margin: 0 0 12px; }
 .state-line { font-size: 15px; color: var(--muted); margin: 0 0 16px; }
 .state-line.err { color: var(--danger); }
+.old-line { font-size: 13px; color: var(--warn); margin: 0 0 16px; }
+.dot.old { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); border-color: var(--ok); }
+/* the summary: the main thing on the page */
+.summary .lead { font-size: 16px; line-height: 1.75; margin: 0 0 14px; }
+.summary h2 { font-size: 16px; margin: 26px 0 8px; }
+.summary ul.pts { margin: 0; padding-left: 20px; font-size: 15px; line-height: 1.7; }
+.summary ul.pts > li { margin: 0 0 8px; }
+.summary ul.sub { margin: 4px 0 0; padding-left: 18px; list-style: circle; font-size: 14px; color: var(--muted); line-height: 1.65; }
+.summary dl.terms { margin: 0; font-size: 14px; line-height: 1.65; }
+.summary dl.terms dt { font-weight: 600; }
+.summary dl.terms dd { margin: 0 0 8px; color: var(--muted); }
+.summary .closing, .summary > p { font-size: 15px; line-height: 1.75; margin: 22px 0 0; }
+.foot2 { margin-top: 36px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+.btn-sm { height: 26px; padding: 0 10px; font-size: 12px; }
+/* attempts */
+.att-dlg { max-width: 860px; }
+dl.about { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 13px; }
+dl.about dt { color: var(--muted); }
+dl.about dd { margin: 0; }
+.att-unit h3 { font-size: 14px; margin: 8px 0 6px; }
+.att { border-top: 1px solid var(--lane); padding: 8px 0; font-size: 13px; }
+.att-head { display: flex; gap: 12px; align-items: baseline; }
+.att-head .ok { color: var(--ok); font-weight: 600; }
+.att-head .err { color: var(--danger); font-weight: 600; }
+.att-msg { margin: 4px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.att pre { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: 12px/1.5 var(--mono); }
+.field textarea, .reg-cell textarea { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.form-row.top { align-items: start; }
+.reg-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .radio b { display: block; font-weight: 600; }
 .radio .desc { display: block; font-size: 12px; color: var(--muted); }
 .start .radios { max-width: none; }

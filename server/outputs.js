@@ -11,13 +11,16 @@ const text = (v) => (typeof v === 'string' ? v.trim().slice(0, MAX) : '');
 const texts = (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : []);
 
 export const OUTPUTS = {
-  /** Detailed notes: opening paragraphs, sections of points with their details, terms, limits, closing. */
+  /**
+   * Detailed notes: opening paragraphs, sections of points with their details, terms, closing.
+   * Limits and objections go with the point they belong to, not in a list of their own; notes written
+   * before that may still carry `limits`, which is kept and shown.
+   */
   notes: {
     schema: obj({
       lead: strs,
       sections: { type: 'array', items: obj({ heading: str, points: { type: 'array', items: obj({ text: str, details: strs }) } }) },
       terms: { type: 'array', items: obj({ term: str, text: str }) },
-      limits: strs,
       closing: str,
     }),
     check(d) {

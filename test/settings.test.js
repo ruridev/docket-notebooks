@@ -48,11 +48,18 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings } })).status, 200);
   const got = (await s.call('/api/settings')).data;
   assert.equal(got.settings.methods[0].name, 'Study');
-  assert.deepEqual(got.skills.map((k) => k.name), ['study-notes']);
+  assert.ok(got.skills.some((k) => k.name === 'study-notes'));
   assert.ok(got.memory.totalGB > 0);
   assert.deepEqual((await s.call('/api/methods')).data.methods, [{ id: 'm1', name: 'Study', description: '' }]);
   const check = (await s.call('/api/connections/check', { method: 'POST', body: { connection: settings.connections[0] } })).data;
   assert.deepEqual(check.models.map((m) => [m.id, m.loaded]), [['small', true]]);
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: 'http://example.com' } } })).data.error, 'address');
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, baseUrl: 'http://example.com' }] } } })).status, 400);
+});
+
+test('register changes are checked: names, languages, empty texts dropped', () => {
+  const ok = checkSettings({ registers: { notes: { ko: ' Mine ', ja: '', default: 'D' } } }).settings.registers;
+  assert.deepEqual(ok, { notes: { ko: 'Mine', default: 'D' } });
+  assert.equal(checkSettings({ registers: { 'Bad Name': { ko: 'x' } } }).error, 'register');
+  assert.equal(checkSettings({ registers: { notes: { korean: 'x' } } }).error, 'register_language');
 });

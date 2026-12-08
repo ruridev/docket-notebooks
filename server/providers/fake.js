@@ -23,7 +23,7 @@ export function createFake({ delayMs = 0, fail = null } = {}) {
       const json = {
         lead: [`Placeholder notes (${calls}).`],
         sections: [{ heading: first || 'Notes', points: [{ text: `This text has ${user.length} characters.`, details: [] }] }],
-        terms: [], limits: [], closing: '',
+        terms: [], closing: '',
         points: [], body: `Placeholder notes (${calls}).`,
       };
       return { json, raw: JSON.stringify(json), model: 'fake', usage: { input: Math.ceil(user.length / 4), output: 40 } };

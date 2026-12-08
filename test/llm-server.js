@@ -26,7 +26,7 @@ export async function startLlmServer(state = {}) {
         res.writeHead(r.status || 200, { 'Content-Type': 'application/json' });
         return res.end(r.text ?? JSON.stringify({
           model: body.model,
-          choices: [{ message: { content: typeof r.content === 'string' ? r.content : JSON.stringify(r.json ?? { lead: ['ok'], sections: [], terms: [], limits: [], closing: '' }) }, finish_reason: r.finish || 'stop' }],
+          choices: [{ message: { content: typeof r.content === 'string' ? r.content : JSON.stringify(r.json ?? { lead: ['ok'], sections: [], terms: [], closing: '' }) }, finish_reason: r.finish || 'stop' }],
           usage: { prompt_tokens: 120, completion_tokens: 30 },
         }));
       }

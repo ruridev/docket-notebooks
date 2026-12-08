@@ -3,6 +3,8 @@
 //   methods      summary methods: { id, name, description, connection, model, effort, skill, language,
 //                contextTokens, maxOutputTokens, timeoutSec }
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
+//   registers    register texts changed on this page: { name: { language or 'default': text } }; they
+//                win over skills/registers.json for that language, and removing one brings the file's back
 // Nothing secret is kept here. Everything the page sends is checked field by field; anything else is dropped.
 import crypto from 'node:crypto';
 import { readJson, writeJson } from './store.js';
@@ -12,7 +14,10 @@ export const DEFAULTS = {
   connections: [],
   methods: [],
   memory: { enabled: true, minAvailableGB: 2, maxUsedPercent: 90, checkIntervalSec: 30 },
+  registers: {},
 };
+const REGISTER = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const REG_LANG = /^([a-z]{2}|default)$/;
 const KINDS = ['local'];
 const EFFORTS = { local: ['off', 'on'] };
 export const LANGUAGES = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
@@ -25,7 +30,7 @@ const num = (v, min, max, dflt) => { const n = Number(v); return Number.isFinite
 
 /** Checks what the page sent: { settings } or { error, at }. */
 export function checkSettings(input, { skillNames = [] } = {}) {
-  const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory } };
+  const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, registers: {} };
   const conns = Array.isArray(input?.connections) ? input.connections.slice(0, 20) : [];
   for (const [i, c] of conns.entries()) {
     const kind = KINDS.includes(c?.kind) ? c.kind : null;
@@ -67,6 +72,17 @@ export function checkSettings(input, { skillNames = [] } = {}) {
     maxUsedPercent: int(mem.maxUsedPercent, 1, 100, DEFAULTS.memory.maxUsedPercent),
     checkIntervalSec: int(mem.checkIntervalSec, 5, 3600, DEFAULTS.memory.checkIntervalSec),
   };
+  const regs = input?.registers && typeof input.registers === 'object' ? Object.entries(input.registers).slice(0, 20) : [];
+  for (const [name, langs] of regs) {
+    if (!REGISTER.test(name) || !langs || typeof langs !== 'object') return { error: 'register' };
+    const kept = {};
+    for (const [lang, text] of Object.entries(langs).slice(0, 40)) {
+      if (!REG_LANG.test(lang)) return { error: 'register_language' };
+      const t = str(text, 2000);
+      if (t) kept[lang] = t;
+    }
+    if (Object.keys(kept).length) out.registers[name] = kept;
+  }
   return { settings: out };
 }
 
@@ -74,7 +90,7 @@ export class Settings {
   constructor(file) {
     this.file = file;
     const saved = readJson(file, null);
-    this.value = saved ? { ...DEFAULTS, ...saved, memory: { ...DEFAULTS.memory, ...saved.memory } } : structuredClone(DEFAULTS);
+    this.value = saved ? { ...structuredClone(DEFAULTS), ...saved, memory: { ...DEFAULTS.memory, ...saved.memory } } : structuredClone(DEFAULTS);
   }
 
   get() { return this.value; }
@@ -97,6 +113,8 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       return { status: 200, body: {
         settings: settings.get(),
         skills: skills.list().map(({ name, title, version, description, output, source }) => ({ name, title, version, description, output, source })),
+        // The registers as the files have them, to show next to the changes and to go back to.
+        registerFiles: skills.fileRegisters(),
         memory: await memoryNow(),
       } };
     }
