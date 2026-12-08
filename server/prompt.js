@@ -29,6 +29,20 @@ export function outputText(output, d) {
 export const nodeName = (n) => n.title || (n.label?.kind === 'front' ? 'Front matter'
   : `${n.label?.kind === 'pages' ? 'Pages' : 'Part'} ${n.label?.from}–${n.label?.to}`);
 
+const SCRIPTS = { ko: /[\uac00-\ud7af]/g, ja: /[\u3040-\u30ff\u4e00-\u9fff]/g, zh: /[\u4e00-\u9fff]/g };
+
+/**
+ * Whether notes are written in the language asked for. Checked for languages with their own script:
+ * at least half the letters must be in it (names and terms from the book may stay in theirs).
+ */
+export function inLanguage(output, data, language) {
+  const re = SCRIPTS[language];
+  if (!re) return true;
+  const text = outputText(output, data);
+  const letters = (text.match(/\p{L}/gu) || []).length;
+  return letters === 0 || (text.match(re) || []).length >= letters * 0.5;
+}
+
 /** "Chapter › Section" for a node id, from the contents. */
 export function nodePath(toc, id, label = nodeName) {
   const walk = (nodes, trail) => {

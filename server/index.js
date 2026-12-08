@@ -12,6 +12,8 @@ import { Processor } from './processor.js';
 import { Runs } from './runs.js';
 import { listMethods } from './methods.js';
 import { makeProvider } from './providers/index.js';
+import { Settings, settingsRoutes } from './settings.js';
+import { memoryNow, memoryWait } from './memory.js';
 
 const PORT = portFromArgs();
 const auth = createAuth({ file: path.join(DATA_DIR, 'auth.json'), cookie: 'docket_notebooks_session', header: 'x-docket-notebooks' });
@@ -90,8 +92,10 @@ function serveStatic(req, res, pathname) {
 const books = new Books(path.join(DATA_DIR, 'books'), { roots: allowedRoots() });
 const work = new Work(path.join(DATA_DIR, 'books'));
 const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }, { dir: path.join(DATA_DIR, 'skills'), source: 'user' }]);
-const processor = new Processor({ books, work, skills, providerFor: makeProvider });
-const runs = new Runs({ books, work, skills, processor, methods: () => listMethods() });
+const settings = new Settings(path.join(DATA_DIR, 'settings.json'));
+const processor = new Processor({ books, work, skills, providerFor: makeProvider, waitCheck: (book, provider) => memoryWait(settings.get().memory, provider) });
+const runs = new Runs({ books, work, skills, processor, methods: () => listMethods(process.env, settings.methods()) });
+const settingsRoute = settingsRoutes(settings, { skills, memoryNow, makeConnection: (connection) => makeProvider({ connection, model: '' }) });
 books.describe = (b) => runs.describe(b);
 books.details = (b) => runs.details(b);
 
@@ -106,7 +110,8 @@ async function handleApi(req, res, url) {
   const signIn = await auth.route(req, res, url.pathname, () => readBody(req));
   if (signIn) return send(res, signIn.status, signIn.body);
   if (!auth.apiUser(req)) return send(res, 401, { error: 'signin' });
-  const r = await books.route(req, url.pathname, () => readBody(req)) || await runs.route(req, url.pathname, () => readBody(req));
+  const body = () => readBody(req);
+  const r = await books.route(req, url.pathname, body) || await runs.route(req, url.pathname, body) || await settingsRoute(req, url.pathname, body);
   return r ? send(res, r.status, r.body) : send(res, 404, { error: 'not_found' });
 }
 

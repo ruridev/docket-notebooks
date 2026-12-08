@@ -1,9 +1,9 @@
 // Summary methods: a name, what it is for, a connection, a model, a skill and a language. They are
-// made on the settings page (a later step); until then the only one is the fake method, offered when
-// DOCKET_NOTEBOOKS_FAKE_LLM is set, for trying the app without a model.
-export function listMethods(env = process.env) {
-  if (!env.DOCKET_NOTEBOOKS_FAKE_LLM) return [];
-  return [{
+// made on the settings page (server/settings.js). The fake method is added when DOCKET_NOTEBOOKS_FAKE_LLM
+// is set, for trying the app without a model.
+export function listMethods(env = process.env, saved = []) {
+  if (!env.DOCKET_NOTEBOOKS_FAKE_LLM) return saved;
+  return [...saved, {
     id: 'fake',
     name: 'Fake',
     description: 'Placeholder notes, no model',

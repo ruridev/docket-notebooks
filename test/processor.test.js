@@ -180,3 +180,13 @@ test('starting needs a known method and a book that has not started', async () =
   assert.equal(app.runs.start(app.id, 'm').status, 409);
   assert.equal(app.runs.start('0123456789ab', 'm').status, 404);
 });
+
+test('notes in another language than the one asked for are tried again', async () => {
+  const fake = createFake();
+  const provider = { ...fake, async call(c) { return fake.call(c); } };
+  const app = await setup({ provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  const u = units(app)[0];
+  assert.deepEqual([u.status, u.fail, u.tries], ['pending', 'wrong_language', 1]);
+});

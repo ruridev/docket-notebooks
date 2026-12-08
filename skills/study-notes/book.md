@@ -3,3 +3,5 @@ Write the notes for the whole book from the summaries of its parts below, in ord
 Book: {{book_title}}
 {{hint}}
 {{inputs}}
+
+Write everything in {{language}}, even when the text is in another language.

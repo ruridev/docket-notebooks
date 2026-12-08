@@ -4,9 +4,9 @@
 
 <p align="center">Summarize the books on your PC chapter by chapter, and read the notes.</p>
 
-docket-notebooks is a local web app for studying. You add a book file from your PC (a PDF with a text layer, a text file or Markdown), it reads the text once and builds the table of contents from the PDF's bookmarks or the headings, and then summarizes it part by part with the language model you choose: a model server on your PC or Claude Code.
+docket-notebooks is a local web app for studying. You add a book file from your PC (a PDF with a text layer, a text file or Markdown), it reads the text once and builds the table of contents from the PDF's bookmarks or the headings, and then summarizes it part by part with the language model you choose: a model server on your PC (llama.cpp's llama-server, Ollama, LM Studio and others) or Claude Code.
 
-It is being built. Today it adds books and shows their contents; summarizing comes next.
+It is being built. Today it adds books, shows their contents and summarizes them with a model server on your PC, one call at a time and only while enough memory is free; reading the notes in the app comes next.
 
 Everything runs on your machine, and the book file itself is never copied or changed.
 

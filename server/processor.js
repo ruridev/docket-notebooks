@@ -10,7 +10,7 @@
 //   permanent  failed at once
 // A failed unit waits for "try again"; the parts above it wait for it.
 import { OUTPUTS } from './outputs.js';
-import { buildCall } from './prompt.js';
+import { buildCall, inLanguage } from './prompt.js';
 import { ProviderError } from './providers/error.js';
 
 export const MAX_TRIES = 3;
@@ -23,7 +23,7 @@ const JITTER = 0.2;
 export class Processor {
   /**
    * books: server/books.js, work: server/work.js, skills: server/skills.js,
-   * providerFor(connection) -> provider, waitCheck(book, provider) -> null | { kind, ... } (why to wait).
+   * providerFor(method) -> provider, waitCheck(book, provider) -> null | { kind, ... } (why to wait).
    */
   constructor({ books, work, skills, providerFor, waitCheck = async () => null, now = () => Date.now(), rand = Math.random, log = console }) {
     Object.assign(this, { books, work, skills, providerFor, waitCheck, now, rand, log });
@@ -96,7 +96,7 @@ export class Processor {
       if (plan.units.find((u) => u.id === plan.bookUnit)?.status === 'done') { this.finishBook(book); continue; }
       const next = this.nextUnit(plan, now);
       if (!next.unit) { if (next.soonest) soonest = Math.min(soonest ?? Infinity, next.soonest); this.waits.delete(book.id); continue; }
-      const provider = this.providerFor(book.method.connection);
+      const provider = this.providerFor(book.method);
       if (!provider) { this.fail(book, plan, next.unit, 'permanent', 'no_provider'); return { worked: true }; }
       const wait = await this.waitCheck(book, provider);
       if (wait) {
@@ -136,6 +136,7 @@ export class Processor {
       const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
       const data = OUTPUTS[call.output].check(answer.json);
       if (!data) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: answer.raw, model: answer.model });
+      if (!inLanguage(call.output, data, book.method.language)) throw Object.assign(new ProviderError('transient', 'wrong_language'), { raw: answer.raw, model: answer.model });
       const ms = this.now() - started;
       this.work.saveResult(book.id, unit.id, {
         unit: unit.id, node: unit.node, kind: unit.kind, output: call.output, data,

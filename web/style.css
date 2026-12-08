@@ -97,6 +97,7 @@ button:disabled { cursor: default; opacity: .6; }
 .start { max-width: 420px; margin: 80px auto 0; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
 .start h2 { margin: 0; font-size: 18px; }
 .start p { margin: 0; }
+.start p .btn { align-self: auto; }
 .start .btn { align-self: flex-end; }
 
 /* dialogs */
@@ -122,9 +123,22 @@ button:disabled { cursor: default; opacity: .6; }
 .settings-nav a { padding: 8px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; }
 .settings-nav a.on { background: var(--bg); color: var(--text); font-weight: 600; }
 .settings-pane { overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.settings-pane > * { flex-shrink: 0; } /* a long pane scrolls instead of squeezing its parts */
 .settings-pane h3 { margin: 0 0 4px; font-size: 16px; }
 .settings-pane p { margin: 0; }
 .help { font-size: 13px; color: var(--muted); }
+.settings-pane h4 { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 14px; width: 100%; }
+.form-row { display: grid; grid-template-columns: 180px minmax(0, 420px); gap: 8px; align-items: center; width: 100%; font-size: 14px; }
+.form-row input:not([type=checkbox]), .form-row select { width: 100%; height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.inline { display: inline-flex; align-items: center; gap: 10px; }
+.mlist { display: flex; flex-direction: column; width: 100%; max-width: 600px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.mrow { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; border: 0; border-top: 1px solid var(--lane); background: var(--panel); color: var(--text); text-align: left; }
+.mrow:first-child { border-top: 0; }
+.mrow b { font-size: 14px; }
+.mrow span { font-size: 12px; color: var(--muted); }
+.mrow.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.sfoot { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); }
+.btn-danger { color: var(--danger); }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; width: 100%; }
 .theme-card { position: relative; display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
 .theme-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

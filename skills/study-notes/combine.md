@@ -4,3 +4,5 @@ Book: {{book_title}}
 Part: {{path}}
 {{hint}}
 {{inputs}}
+
+Write everything in {{language}}, even when the text is in another language.

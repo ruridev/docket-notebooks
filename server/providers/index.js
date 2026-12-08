@@ -8,13 +8,14 @@
 //   transient  a timeout, a server error, an answer in the wrong shape (counted, tried again later)
 //   permanent  will not work however often it is tried
 import { createFake } from './fake.js';
+import { createLocal } from './local.js';
 
 export { ProviderError } from './error.js';
 
-const MAKERS = { fake: createFake };
+const MAKERS = { fake: createFake, local: createLocal };
 
-/** The provider for a summary method's connection, or null for an unknown kind. */
-export function makeProvider(connection) {
-  const make = MAKERS[connection?.kind];
-  return make ? make(connection) : null;
+/** The provider for a summary method (its connection, model and effort), or null for an unknown kind. */
+export function makeProvider(method) {
+  const make = MAKERS[method?.connection?.kind];
+  return make ? make(method.connection, method) : null;
 }
