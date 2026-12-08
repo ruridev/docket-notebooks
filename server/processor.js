@@ -1,0 +1,198 @@
+// The processor: works through the plans one unit (one model call) at a time, for every book being
+// summarized, oldest start first. Nothing else calls a model, so there is never more than one call.
+//
+// Before each unit: the server breaker, then waitCheck (the memory check; it only delays the start of
+// a unit, a call that is running is never stopped), then the provider's own check.
+// After a failure:
+//   infra      the unit goes back to waiting with its tries unchanged, and the breaker opens: no calls
+//              for 1 minute, doubling up to 30 minutes while it keeps failing
+//   transient  tries + 1; tried again after RETRY_DELAYS (±20%); failed for good after MAX_TRIES
+//   permanent  failed at once
+// A failed unit waits for "try again"; the parts above it wait for it.
+import { OUTPUTS } from './outputs.js';
+import { buildCall } from './prompt.js';
+import { ProviderError } from './providers/error.js';
+
+export const MAX_TRIES = 3;
+export const RETRY_DELAYS = [2 * 60_000, 10 * 60_000];
+const BREAKER_FIRST = 60_000;
+const BREAKER_MAX = 30 * 60_000;
+const IDLE_MS = 2000;
+const JITTER = 0.2;
+
+export class Processor {
+  /**
+   * books: server/books.js, work: server/work.js, skills: server/skills.js,
+   * providerFor(connection) -> provider, waitCheck(book, provider) -> null | { kind, ... } (why to wait).
+   */
+  constructor({ books, work, skills, providerFor, waitCheck = async () => null, now = () => Date.now(), rand = Math.random, log = console }) {
+    Object.assign(this, { books, work, skills, providerFor, waitCheck, now, rand, log });
+    this.breaker = null; // { since, until, wait, code }
+    this.waits = new Map(); // book id -> why its next unit has not started
+    this.current = null; // { book, unit } while a call runs
+    this.running = false;
+    this.wakeUp = null;
+    this.queue = Promise.resolve(); // steps run one after another, so calls can never overlap
+    work.recover(books.list().map((b) => b.id));
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.loop();
+  }
+
+  stop() { this.running = false; this.wake(); }
+
+  /** Ends a pause between steps at once (a book was started, resumed or retried). */
+  wake() { const w = this.wakeUp; this.wakeUp = null; w?.(); }
+
+  async loop() {
+    while (this.running) {
+      let r;
+      try { r = await this.step(); } catch (e) { this.log.error(e); r = { sleep: IDLE_MS }; }
+      if (r.worked) continue;
+      await new Promise((resolve) => {
+        const t = setTimeout(resolve, Math.max(50, r.sleep ?? IDLE_MS));
+        this.wakeUp = () => { clearTimeout(t); resolve(); };
+      });
+    }
+  }
+
+  /** Books being summarized, oldest start first. */
+  activeBooks() {
+    return this.books.list().filter((b) => b.status === 'running').map((b) => this.books.get(b.id)).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  }
+
+  /** The next unit of a plan that can run now: waiting, its inputs done, its retry time passed. */
+  nextUnit(plan, now) {
+    const done = new Set(plan.units.filter((u) => u.status === 'done').map((u) => u.id));
+    let soonest = null;
+    for (const u of plan.units) {
+      if (u.status !== 'pending' || !u.deps.every((d) => done.has(d))) continue;
+      if (u.retryAt && Date.parse(u.retryAt) > now) { soonest = Math.min(soonest ?? Infinity, Date.parse(u.retryAt)); continue; }
+      return { unit: u };
+    }
+    return { soonest };
+  }
+
+  /** One unit, or the reason for not starting one: { worked } or { sleep }. Steps never overlap. */
+  step() {
+    const next = this.queue.then(() => this.stepOnce());
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  async stepOnce() {
+    const now = this.now();
+    if (this.breaker && now < this.breaker.until) {
+      for (const b of this.activeBooks()) this.waits.set(b.id, { kind: 'server', code: this.breaker.code, until: new Date(this.breaker.until).toISOString() });
+      return { sleep: this.breaker.until - now };
+    }
+    let soonest = null;
+    for (const book of this.activeBooks()) {
+      const plan = this.work.plan(book.id);
+      if (!plan) continue;
+      if (plan.units.find((u) => u.id === plan.bookUnit)?.status === 'done') { this.finishBook(book); continue; }
+      const next = this.nextUnit(plan, now);
+      if (!next.unit) { if (next.soonest) soonest = Math.min(soonest ?? Infinity, next.soonest); this.waits.delete(book.id); continue; }
+      const provider = this.providerFor(book.method.connection);
+      if (!provider) { this.fail(book, plan, next.unit, 'permanent', 'no_provider'); return { worked: true }; }
+      const wait = await this.waitCheck(book, provider);
+      if (wait) {
+        this.waits.set(book.id, wait);
+        return { sleep: wait.recheckMs ?? 30_000 };
+      }
+      this.waits.delete(book.id);
+      await this.run(book, plan, next.unit, provider);
+      return { worked: true };
+    }
+    return { sleep: soonest ? Math.min(IDLE_MS * 15, soonest - now) : IDLE_MS };
+  }
+
+  finishBook(book) {
+    this.books.update(book.id, (b) => { b.status = 'done'; b.doneAt = new Date(this.now()).toISOString(); });
+    this.waits.delete(book.id);
+  }
+
+  async run(book, plan, unit, provider) {
+    const started = this.now();
+    const skill = this.skills.get(book.method.skill);
+    if (!skill) return this.fail(book, plan, unit, 'permanent', 'no_skill');
+    try {
+      await provider.check();
+    } catch (e) {
+      return this.failure(book, plan, unit, e, started);
+    }
+    unit.status = 'running';
+    this.work.savePlan(book.id);
+    this.current = { book: book.id, unit: unit.id };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), (book.method.timeoutSec || 600) * 1000);
+    try {
+      const results = this.work.results(book.id, unit.deps);
+      const call = buildCall({ book, pages: this.work.pages(book.id), plan, unit, skill, results, hint: unit.hint || '' });
+      const maxTokens = Math.min(book.method.maxOutputTokens, skill.maxOutputTokens || Infinity);
+      const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
+      const data = OUTPUTS[call.output].check(answer.json);
+      if (!data) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: answer.raw, model: answer.model });
+      const ms = this.now() - started;
+      this.work.saveResult(book.id, unit.id, {
+        unit: unit.id, node: unit.node, kind: unit.kind, output: call.output, data,
+        method: book.method.name, connection: book.method.connection.kind, model: answer.model || book.method.model || '',
+        effort: book.method.effort || '', skill: skill.name, skillVersion: skill.version, language: book.method.language,
+        inputTokens: answer.usage?.input ?? null, outputTokens: answer.usage?.output ?? null, ms, at: new Date(this.now()).toISOString(), hint: unit.hint || null,
+      });
+      this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: true, model: answer.model || '', ms, tokens: answer.usage || null, raw: answer.raw });
+      unit.status = 'done';
+      delete unit.retryAt;
+      delete unit.fail;
+      delete unit.hint;
+      this.work.savePlan(book.id);
+      this.breaker = null;
+    } catch (e) {
+      this.failure(book, plan, unit, ctrl.signal.aborted && !(e instanceof ProviderError) ? new ProviderError('transient', 'timeout') : e, started);
+    } finally {
+      clearTimeout(timer);
+      this.current = null;
+    }
+  }
+
+  failure(book, plan, unit, e, started) {
+    const err = e instanceof ProviderError ? e : new ProviderError('transient', 'error', e?.message || String(e));
+    if (!(e instanceof ProviderError)) this.log.error(e);
+    this.work.addAttempt(book.id, unit.id, {
+      at: new Date(started).toISOString(), ok: false, kind: err.kind, code: err.code, message: String(err.message).slice(0, 500),
+      ...(e?.model && { model: e.model }), ...(e?.raw && { raw: e.raw }), ms: this.now() - started,
+    });
+    if (err.kind === 'infra') {
+      unit.status = 'pending';
+      this.work.savePlan(book.id);
+      return this.trip(err.code);
+    }
+    return this.fail(book, plan, unit, err.kind, err.code);
+  }
+
+  fail(book, plan, unit, kind, code) {
+    if (kind === 'transient' && unit.tries + 1 < MAX_TRIES) {
+      unit.tries += 1;
+      unit.status = 'pending';
+      const delay = RETRY_DELAYS[unit.tries - 1] * (1 + JITTER * (2 * this.rand() - 1));
+      unit.retryAt = new Date(this.now() + delay).toISOString();
+      unit.fail = code;
+    } else {
+      if (kind === 'transient') unit.tries += 1;
+      unit.status = 'failed';
+      unit.fail = code;
+      delete unit.retryAt;
+    }
+    this.work.savePlan(book.id);
+  }
+
+  trip(code) {
+    const now = this.now();
+    const wait = this.breaker ? Math.min(this.breaker.wait * 2, BREAKER_MAX) : BREAKER_FIRST;
+    this.breaker = { since: this.breaker?.since ?? now, until: now + wait, wait, code };
+    this.log.warn(`The model is not available (${code}); next try in ${Math.round(wait / 1000)} s`);
+  }
+}

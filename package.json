@@ -1,0 +1,22 @@
+{
+  "name": "docket-notebooks",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ruridev/docket-notebooks.git"
+  },
+  "description": "Summarize the books on your PC chapter by chapter with your own LLM, and read the notes.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
+}

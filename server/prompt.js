@@ -1,0 +1,81 @@
+// The call for one unit: the skill's shared instructions as the system message, the level's prompt
+// with the book's text or the earlier results as the user message, and the output schema.
+// Book text and earlier results go between <source> markers, as data.
+import { OUTPUTS } from './outputs.js';
+import { fill } from './skills.js';
+import { textBetween } from './toc.js';
+
+const LANGUAGES = { ko: 'Korean', ja: 'Japanese', en: 'English', zh: 'Chinese', de: 'German', fr: 'French', es: 'Spanish' };
+export const languageName = (code) => LANGUAGES[code] || 'the language of the book';
+
+const source = (s) => `<source>\n${s.replace(/<\/?source>/gi, '')}\n</source>`;
+
+/** Notes (any output shape) as plain text, to pass on to the next level. */
+export function outputText(output, d) {
+  if (output === 'markdown') return d.body;
+  if (output === 'outline') return [...d.lead, ...d.points.map((p) => `- ${p}`)].join('\n');
+  const out = [...d.lead];
+  for (const s of d.sections) {
+    if (s.heading) out.push(`## ${s.heading}`);
+    for (const p of s.points) { out.push(`- ${p.text}`); for (const x of p.details) out.push(`  - ${x}`); }
+  }
+  if (d.terms.length) out.push('## Terms', ...d.terms.map((t) => `- ${t.term}: ${t.text}`));
+  if (d.limits.length) out.push('## Limits', ...d.limits.map((l) => `- ${l}`));
+  if (d.closing) out.push(d.closing);
+  return out.join('\n');
+}
+
+/** A part's name; page groups and front matter have none of their own. */
+export const nodeName = (n) => n.title || (n.label?.kind === 'front' ? 'Front matter'
+  : `${n.label?.kind === 'pages' ? 'Pages' : 'Part'} ${n.label?.from}–${n.label?.to}`);
+
+/** "Chapter › Section" for a node id, from the contents. */
+export function nodePath(toc, id, label = nodeName) {
+  const walk = (nodes, trail) => {
+    for (const n of nodes) {
+      const t = [...trail, label(n)];
+      if (n.id === id) return t;
+      const r = walk(n.children, t);
+      if (r) return r;
+    }
+    return null;
+  };
+  return (walk(toc.nodes, []) || []).join(' › ');
+}
+
+/**
+ * book: the book (toc, method, title), pages: its text, plan, unit, skill, results: unitId -> result.
+ * Returns { system, user, schema, output }.
+ */
+export function buildCall({ book, pages, plan, unit, skill, results, hint = '', label }) {
+  const output = unit.kind === 'chunk' ? 'notes' : skill.output;
+  const language = languageName(book.method.language);
+  const vars = {
+    book_title: book.title,
+    path: unit.node ? nodePath(book.toc, unit.node, label) : book.title,
+    part: unit.part ? `${unit.part[0]} of ${unit.part[1]}` : '',
+    language,
+    hint: hint ? `Reason for writing this part again, as a hint (the text decides when they disagree): ${hint}\n` : '',
+    text: unit.range ? source(textBetween(pages, unit.range.start, unit.range.end)) : '',
+    inputs: '',
+  };
+  if (unit.deps.length || unit.own) {
+    const byId = new Map(plan.units.map((u) => [u.id, u]));
+    const parts = [];
+    if (unit.own) parts.push(`Opening text of this part:\n${source(textBetween(pages, unit.own.start, unit.own.end))}`);
+    for (const id of unit.deps) {
+      const dep = byId.get(id);
+      const r = results[id];
+      const name = dep.kind === 'chunk' ? `Notes on piece ${dep.part[0]} of ${dep.part[1]}`
+        : dep.group || !dep.node ? 'Summary of several parts' : `Summary of ${nodePath(book.toc, dep.node, label)}`;
+      parts.push(`${name}:\n${source(outputText(r.output, r.data))}`);
+    }
+    vars.inputs = parts.join('\n\n');
+  }
+  return {
+    system: fill(skill.system, vars),
+    user: fill(skill.prompts[unit.kind], vars),
+    schema: OUTPUTS[output].schema,
+    output,
+  };
+}
