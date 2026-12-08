@@ -4,6 +4,7 @@ import { buildPlan, inputBudget } from './plan.js';
 import { estimateTokens } from './tokens.js';
 import { detectLanguage } from './methods.js';
 import { LEVELS } from './skills.js';
+import { registerHashOf } from './processor.js';
 
 const MIN_BUDGET = 500;
 
@@ -40,8 +41,29 @@ export class Runs {
 
   /** The skill version a done unit was written with (results from before it was kept on the unit are read). */
   versionOf(bookId, unit) {
-    if (unit.skillVersion === undefined) unit.skillVersion = this.work.result(bookId, unit.id)?.skillVersion ?? null;
+    if (unit.skillVersion === undefined || unit.registerHash === undefined) {
+      const r = this.work.result(bookId, unit.id);
+      if (unit.skillVersion === undefined) unit.skillVersion = r?.skillVersion ?? null;
+      if (unit.registerHash === undefined) unit.registerHash = r?.registerHash ?? null;
+    }
     return unit.skillVersion;
+  }
+
+  /** What a unit is compared with: the skill's version now, and the register text it would get now. */
+  currentOf(book) {
+    const skill = this.skills.get(book.method?.skill);
+    if (!skill) return null;
+    return { version: skill.version, register: registerHashOf(skill.register ? skill.register[book.method.language] || skill.register.default || '' : '') };
+  }
+
+  /**
+   * Written with an earlier version of the skill, or with register text changed since on the settings
+   * page (notes written before the register was kept count by version only).
+   */
+  isOld(book, unit, current = this.currentOf(book)) {
+    if (!current) return false;
+    const v = this.versionOf(book.id, unit);
+    return (v !== null && v < current.version) || (unit.registerHash != null && unit.registerHash !== current.register);
   }
 
   /**
@@ -50,7 +72,7 @@ export class Runs {
    */
   nodeStates(book, plan = this.work.plan(book.id)) {
     if (!plan) return {};
-    const current = this.skills.get(book.method?.skill)?.version;
+    const current = this.currentOf(book);
     const out = {};
     const nodes = new Set([...plan.units.map((u) => u.node).filter(Boolean), ...(plan.bookUnit ? ['book'] : [])]);
     for (const node of nodes) {
@@ -58,9 +80,21 @@ export class Runs {
       const fin = this.finalUnit(plan, node);
       out[node] = units.some((u) => u.status === 'failed') ? 'failed'
         : units.some((u) => u.status === 'running') ? 'running'
-          : fin?.status === 'done' ? (current && this.versionOf(book.id, fin) < current ? 'old' : 'done')
+          : fin?.status === 'done' ? (this.isOld(book, fin, current) ? 'old' : 'done')
             : units.some((u) => u.status === 'canceled') ? 'canceled'
               : units.some((u) => u.status === 'done') ? 'partial' : 'pending';
+    }
+    return out;
+  }
+
+  /** The parts' titles in the output language, from their summaries, where there are any. */
+  titles(book, plan) {
+    const out = {};
+    for (const [node, id] of Object.entries(plan.final)) {
+      const u = plan.units.find((x) => x.id === id);
+      if (u?.status !== 'done' && !u?.title) continue;
+      if (u.title === undefined) u.title = this.work.result(book.id, id)?.title ?? null;
+      if (u.title) out[node] = u.title;
     }
     return out;
   }
@@ -75,9 +109,9 @@ export class Runs {
     const r = this.work.result(id, fin.id);
     const writing = this.unitsOf(plan, node).some((u) => u.status !== 'done');
     return { status: 200, body: {
-      result: r && { output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill, skillVersion: r.skillVersion,
+      result: r && { title: r.title || null, output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill, skillVersion: r.skillVersion,
         language: r.language, at: r.at, ms: r.ms, inputTokens: r.inputTokens, outputTokens: r.outputTokens, rev: r.rev, hint: r.hint },
-      skillVersion: this.skills.get(book.method.skill)?.version ?? null,
+      old: fin.status === 'done' && this.isOld(book, fin),
       writing,
     } };
   }
@@ -135,6 +169,7 @@ export class Runs {
     const plan = this.work.plan(book.id);
     return {
       nodes: this.nodeStates(book, plan),
+      titles: plan ? this.titles(book, plan) : {},
       wait: this.processor.waits.get(book.id) || null,
       // How many units "write the old parts again" would run; 0 hides it.
       oldUnits: plan && book.method ? this.oldUnits(book, plan).length : 0,
@@ -196,9 +231,9 @@ export class Runs {
    * book summary). Running them in their usual order writes the parts first and the book summary last.
    */
   oldUnits(book, plan) {
-    const current = this.skills.get(book.method?.skill)?.version;
+    const current = this.currentOf(book);
     if (!current) return [];
-    const again = new Set(plan.units.filter((u) => u.status === 'done' && this.versionOf(book.id, u) < current).map((u) => u.id));
+    const again = new Set(plan.units.filter((u) => u.status === 'done' && this.isOld(book, u, current)).map((u) => u.id));
     let grew = again.size > 0;
     while (grew) {
       grew = false;
@@ -246,7 +281,27 @@ export class Runs {
     return { status: 200, body: { ok: true } };
   }
 
+  /**
+   * Makes the contents again. A book already started goes back to before the start first: the running
+   * call is stopped and its plan, summaries and attempts are thrown away.
+   */
+  async remakeContents(id) {
+    const book = this.books.get(id);
+    if (!book || book.status === 'unreadable') return { status: 404, body: { error: 'not_found' } };
+    if (book.status !== 'draft') {
+      this.books.update(id, (b) => { b.status = 'draft'; delete b.method; delete b.startedAt; delete b.doneAt; });
+      this.processor.cancel(id);
+      this.processor.waits.delete(id);
+      this.work.dropPlan(id);
+    }
+    const r = await this.books.rebuildContents(id);
+    if (r.error) return { status: 404, body: r };
+    return { status: 200, body: { ok: true } };
+  }
+
   async route(req, pathname, body) {
+    const t = pathname.match(/^\/api\/books\/([^/]+)\/contents$/);
+    if (t && req.method === 'POST') return this.remakeContents(t[1]);
     const c = pathname.match(/^\/api\/books\/([^/]+)\/cancel$/);
     if (c && req.method === 'POST') return this.cancel(c[1]);
     const o = pathname.match(/^\/api\/books\/([^/]+)\/resummarize-old$/);

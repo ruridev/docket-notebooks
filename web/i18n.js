@@ -1,6 +1,9 @@
 // Screen text in three languages. {name} style placeholders are filled by tr().
 window.I18N = {
   ko: {
+    contentsTitle: '목차', partsCount: '요약할 항목 {n}개', remake: '목차 다시 만들기', remaking: '만드는 중…', remakeHelp: '책의 텍스트에서 목차를 다시 만들어요. 목차 읽기 모델을 쓰면 잠시 걸려요.', remakeHelpStarted: '책의 텍스트에서 목차를 다시 만들어요. 지금까지의 요약과 시도 기록은 모두 버리고 시작 전으로 돌아가요. 되돌릴 수 없어요.',
+    tocPane: '목차 읽기', toc_help: 'PDF에 책갈피가 없을 때, 책을 추가하면서 앞쪽의 차례 쪽을 이 모델로 읽어 목차를 만들어요. 쓰지 않으면 큰 글자 제목만으로 만들어요.', toc_none: '쓰지 않음',
+    toc_src_outline: '목차: PDF 책갈피', toc_src_markdown: '목차: 문서의 제목', toc_src_contents: '목차: 책의 차례 쪽과 제목', toc_src_headings: '목차: 큰 글자 제목', toc_src_pages: '목차: 쪽 묶음', err_s_toc_connection: '목차 읽기의 연결을 다시 골라 주세요.',
     termsTitle: '알아 두면 좋은 말', limitsTitle: '원문이 밝힌 한계', attempts: '시도 기록', resummarize: '다시 요약', rewriting: '이 항목을 다시 요약하고 있어요. 새 요약이 나올 때까지 지금 요약을 보여 줘요.', oldVersion: '이 요약은 지금보다 이전 판의 스킬로 만들었어요.',
     minSec: '{m}분 {s}초', sec: '{s}초', aboutMethod: '요약 방법', skillVer: '{name} 판 {v}', aboutAt: '만든 때', aboutTook: '걸린 시간', aboutHint: '다시 요약한 이유',
     unitPiece: '조각 {k}/{n}', unitGroup: '묶음', unitWhole: '이 항목', attOk: '성공', attFail: '실패: {code}', rawAnswer: '원래 출력', noAttempts: '아직 시도가 없어요.',
@@ -45,6 +48,9 @@ window.I18N = {
     notFound: '책을 찾지 못했어요.',
   },
   ja: {
+    contentsTitle: '目次', partsCount: '要約する項目 {n} 個', remake: '目次を作り直す', remaking: '作成中…', remakeHelp: '本のテキストから目次を作り直します。目次の読み取りモデルを使うと少し時間がかかります。', remakeHelpStarted: '本のテキストから目次を作り直します。これまでの要約と試行の記録はすべて捨てて、開始前に戻ります。元に戻せません。',
+    tocPane: '目次の読み取り', toc_help: 'PDF にしおりがないとき、本を追加する際に前の方の目次ページをこのモデルで読んで目次を作ります。使わない場合は大きな文字の見出しだけで作ります。', toc_none: '使わない',
+    toc_src_outline: '目次: PDF のしおり', toc_src_markdown: '目次: 文書の見出し', toc_src_contents: '目次: 本の目次ページと見出し', toc_src_headings: '目次: 大きな文字の見出し', toc_src_pages: '目次: ページのまとまり', err_s_toc_connection: '目次の読み取りの接続を選び直してください。',
     termsTitle: '知っておきたい言葉', limitsTitle: '原文が述べる限界', attempts: '試行の記録', resummarize: 'もう一度要約', rewriting: 'この項目をもう一度要約しています。新しい要約ができるまで今の要約を表示します。', oldVersion: 'この要約は今より前の版のスキルで作られました。',
     minSec: '{m}分{s}秒', sec: '{s}秒', aboutMethod: '要約方法', skillVer: '{name} 版 {v}', aboutAt: '作成日時', aboutTook: 'かかった時間', aboutHint: 'もう一度要約した理由',
     unitPiece: '断片 {k}/{n}', unitGroup: 'まとめ', unitWhole: 'この項目', attOk: '成功', attFail: '失敗: {code}', rawAnswer: '元の出力', noAttempts: 'まだ試行がありません。',
@@ -89,6 +95,9 @@ window.I18N = {
     notFound: '本が見つかりません。',
   },
   en: {
+    contentsTitle: 'Contents', partsCount: '{n} parts to summarize', remake: 'Make the contents again', remaking: 'Making…', remakeHelp: "Makes the contents again from the book's text. With a model for contents reading this takes a moment.", remakeHelpStarted: "Makes the contents again from the book's text. Every summary and attempt so far is thrown away and the book goes back to before the start. This cannot be undone.",
+    tocPane: 'Contents reading', toc_help: 'When a PDF has no bookmarks, this model reads the contents pages at the front while the book is added, to build its contents. Without one, the contents come from large-type headings only.', toc_none: 'None',
+    toc_src_outline: 'Contents: PDF bookmarks', toc_src_markdown: 'Contents: document headings', toc_src_contents: "Contents: the book's contents page and headings", toc_src_headings: 'Contents: large-type headings', toc_src_pages: 'Contents: groups of pages', err_s_toc_connection: 'Pick the connection for contents reading again.',
     termsTitle: 'Terms worth knowing', limitsTitle: 'Limits the text states', attempts: 'Attempts', resummarize: 'Summarize again', rewriting: 'This part is being summarized again. The current summary stays until the new one is in.', oldVersion: 'This summary was written with an earlier version of the skill.',
     minSec: '{m} min {s} s', sec: '{s} s', aboutMethod: 'Summary method', skillVer: '{name} version {v}', aboutAt: 'Written', aboutTook: 'Took', aboutHint: 'Reason for writing it again',
     unitPiece: 'Piece {k}/{n}', unitGroup: 'Group', unitWhole: 'This part', attOk: 'Done', attFail: 'Failed: {code}', rawAnswer: 'Raw answer', noAttempts: 'No attempts yet.',

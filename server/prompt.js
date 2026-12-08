@@ -87,10 +87,30 @@ export function buildCall({ book, pages, plan, unit, skill, results, hint = '', 
     }
     vars.inputs = parts.join('\n\n');
   }
+  // A part's own summary also gives the part's title in the output language, for the contents; the
+  // book's own title stays as the contents show it.
+  const node = unit.node && (unit.kind === 'section' || (unit.kind === 'combine' && !unit.group)) ? findNode(book.toc.nodes, unit.node) : null;
+  const schema = node ? withTitle(OUTPUTS[output].schema) : OUTPUTS[output].schema;
+  const titleAsk = node ? `
+
+Also give title: the title of this part, ${JSON.stringify((label || nodeName)(node))}, in ${language}: translated when it is in another language, unchanged when it is already in ${language}. Keep numbering such as "Chapter 1" in the translated form.` : '';
   return {
     system: fill(skill.system, vars),
-    user: fill(skill.prompts[unit.kind], vars),
-    schema: OUTPUTS[output].schema,
+    user: fill(skill.prompts[unit.kind], vars) + titleAsk,
+    schema,
     output,
+    titled: Boolean(node),
+    register: vars.register,
   };
+}
+
+const withTitle = (schema) => ({ ...schema, required: ['title', ...schema.required], properties: { title: { type: 'string' }, ...schema.properties } });
+
+function findNode(nodes, id) {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    const f = findNode(n.children, id);
+    if (f) return f;
+  }
+  return null;
 }

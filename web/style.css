@@ -89,6 +89,9 @@ button:disabled { cursor: default; opacity: .6; }
 .dot.partial { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border-color: var(--accent); }
 .dot.failed { background: var(--danger); border-color: var(--danger); }
 .dot.canceled { border-style: dashed; }
+.toc-source { margin: 16px 8px 0; font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font-size: 11px; }
+.start + .start { margin-top: 16px; }
 .article { max-width: 760px; margin: 0 auto; }
 .article h1 { font-size: 24px; line-height: 1.35; margin: 0 0 12px; }
 .state-line { font-size: 15px; color: var(--muted); margin: 0 0 16px; }

@@ -1,7 +1,7 @@
 ---
 name: study-notes
 title: Study notes
-version: 4
+version: 5
 description: Detailed notes that save you reading the original, with the reasons, examples and limits kept.
 output: notes
 register: notes

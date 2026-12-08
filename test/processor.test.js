@@ -59,7 +59,7 @@ test('every unit runs once, inputs before the parts made from them, and the book
   assert.match(seen[0], /<source>\nOne\n/);
   assert.match(seen[2], /Summary of One:\n<source>/);
   const r = app.work.result(app.id, units(app)[0].id);
-  assert.deepEqual([r.method, r.connection, r.skill, r.skillVersion, r.language, r.rev], ['Test', 'test', 'study-notes', 4, 'en', 1]);
+  assert.deepEqual([r.method, r.connection, r.skill, r.skillVersion, r.language, r.rev], ['Test', 'test', 'study-notes', 5, 'en', 1]);
   assert.equal(app.work.attempts(app.id, units(app)[0].id)[0].ok, true);
   assert.deepEqual(app.runs.nodeStates(app.books.get(app.id)), { n1: 'done', n2: 'done', book: 'done' });
 });
@@ -306,4 +306,48 @@ test('the book list says when a book has parts that can be summarized again', as
   assert.equal(row().hasOld, false);
   app.work.plan(app.id).units[0].skillVersion = 0;
   assert.equal(row().hasOld, true);
+});
+
+test('making the contents again on a started book throws its summaries away and goes back to before the start', async () => {
+  const app = await setup();
+  await runAll(app);
+  await app.processor.step();
+  assert.equal(app.books.get(app.id).status, 'done');
+  // A reader that now finds nothing new: the bookmarks give the same two chapters.
+  assert.equal((await app.runs.remakeContents(app.id)).status, 200);
+  const b = app.books.get(app.id);
+  assert.deepEqual([b.status, b.method, b.startedAt], ['draft', undefined, undefined]);
+  assert.equal(app.work.plan(app.id), null);
+  assert.ok(!fs.existsSync(path.join(app.dataDir, app.id, 'results')));
+  assert.deepEqual(b.toc.nodes.map((n) => n.title), ['One', 'Two']);
+  // It can start again from scratch.
+  assert.equal(app.runs.start(app.id, 'm').status, 200);
+});
+
+test('a part summary also gives its title in the output language, shown in the contents once it is done', async () => {
+  const asks = [];
+  const fake = createFake();
+  const provider = { ...fake, async call(c) {
+    asks.push({ user: c.user, titled: 'title' in c.schema.properties });
+    const r = await fake.call(c);
+    return { ...r, json: { ...r.json, title: /"One"/.test(c.user) ? 'Uno' : 'Dos' } };
+  } };
+  const app = await setup({ provider });
+  await runAll(app);
+  assert.deepEqual(asks.map((a) => a.titled), [true, true, false]);
+  assert.match(asks[0].user, /Also give title: the title of this part, "One", in English/);
+  assert.deepEqual(app.runs.details(app.books.get(app.id)).titles, { n1: 'Uno', n2: 'Dos' });
+  assert.equal(app.runs.node(app.id, 'n1').body.result.title, 'Uno');
+});
+
+test('notes written with register text changed since are old, and so are their parts above', async () => {
+  const app = await setup();
+  await runAll(app);
+  await app.processor.step();
+  const book = app.books.get(app.id);
+  assert.equal(app.runs.oldUnits(book, app.work.plan(app.id)).length, 0);
+  app.work.plan(app.id).units[0].registerHash = 'something-else';
+  assert.equal(app.runs.nodeStates(book).n1, 'old');
+  assert.equal(app.runs.oldUnits(book, app.work.plan(app.id)).length, 2);
+  assert.equal(app.runs.node(app.id, 'n1').body.old, true);
 });

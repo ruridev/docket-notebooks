@@ -14,6 +14,7 @@ import { listMethods } from './methods.js';
 import { makeProvider } from './providers/index.js';
 import { Settings, settingsRoutes } from './settings.js';
 import { memoryNow, memoryWait } from './memory.js';
+import { makeTocReader } from './tocreader.js';
 
 const PORT = portFromArgs();
 const auth = createAuth({ file: path.join(DATA_DIR, 'auth.json'), cookie: 'docket_notebooks_session', header: 'x-docket-notebooks' });
@@ -97,6 +98,10 @@ const processor = new Processor({ books, work, skills, providerFor: makeProvider
 const runs = new Runs({ books, work, skills, processor, methods: () => listMethods(process.env, settings.methods()) });
 const settingsRoute = settingsRoutes(settings, { skills, memoryNow, makeConnection: (connection) => makeProvider({ connection, model: '' }) });
 books.describe = (b) => runs.describe(b);
+books.readToc = makeTocReader(() => {
+  const t = settings.get().tocReader;
+  return t?.connection ? { connection: settings.get().connections.find((c) => c.id === t.connection) || null, model: t.model } : null;
+}, makeProvider);
 books.details = (b) => runs.details(b);
 
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);

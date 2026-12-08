@@ -3,6 +3,8 @@
 //   methods      summary methods: { id, name, description, connection, model, effort, skill, language,
 //                contextTokens, maxOutputTokens, timeoutSec }
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
+//   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
+//                connection '' for none (headings only)
 //   registers    register texts changed on this page: { name: { language or 'default': text } }; they
 //                win over skills/registers.json for that language, and removing one brings the file's back
 // Nothing secret is kept here. Everything the page sends is checked field by field; anything else is dropped.
@@ -15,6 +17,7 @@ export const DEFAULTS = {
   methods: [],
   memory: { enabled: true, minAvailableGB: 2, maxUsedPercent: 90, checkIntervalSec: 30 },
   registers: {},
+  tocReader: { connection: '', model: '' },
 };
 const REGISTER = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REG_LANG = /^([a-z]{2}|default)$/;
@@ -30,7 +33,7 @@ const num = (v, min, max, dflt) => { const n = Number(v); return Number.isFinite
 
 /** Checks what the page sent: { settings } or { error, at }. */
 export function checkSettings(input, { skillNames = [] } = {}) {
-  const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, registers: {} };
+  const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, registers: {}, tocReader: { connection: '', model: '' } };
   const conns = Array.isArray(input?.connections) ? input.connections.slice(0, 20) : [];
   for (const [i, c] of conns.entries()) {
     const kind = KINDS.includes(c?.kind) ? c.kind : null;
@@ -72,6 +75,11 @@ export function checkSettings(input, { skillNames = [] } = {}) {
     maxUsedPercent: int(mem.maxUsedPercent, 1, 100, DEFAULTS.memory.maxUsedPercent),
     checkIntervalSec: int(mem.checkIntervalSec, 5, 3600, DEFAULTS.memory.checkIntervalSec),
   };
+  const tr = input?.tocReader || {};
+  if (tr.connection) {
+    if (!ids.has(tr.connection)) return { error: 'toc_connection' };
+    out.tocReader = { connection: tr.connection, model: str(tr.model, 200) };
+  }
   const regs = input?.registers && typeof input.registers === 'object' ? Object.entries(input.registers).slice(0, 20) : [];
   for (const [name, langs] of regs) {
     if (!REGISTER.test(name) || !langs || typeof langs !== 'object') return { error: 'register' };

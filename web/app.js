@@ -71,14 +71,16 @@ function renderBooks() {
 }
 
 // ---------- book ----------
-const nodeTitle = (n) => n.title || (n.label ? tr(`label_${n.label.kind}`, n.label) : '');
+const originalTitle = (n) => n.title || (n.label ? tr(`label_${n.label.kind}`, n.label) : '');
+// The title in the output language once the part is summarized; the book's own title until then.
+const nodeTitle = (n) => book?.titles?.[n.id] || originalTitle(n);
 const findNode = (nodes, id) => { for (const n of nodes) { if (n.id === id) return n; const f = findNode(n.children, id); if (f) return f; } return null; };
 const started = () => book && !['draft', 'unreadable'].includes(book.status);
 
 function treeHtml(nodes) {
   return `<ul class="tree">${nodes.map((n) => {
     const st = n.skip ? 'skip' : started() ? book.nodes[n.id] || 'empty' : '';
-    return `<li><button type="button" class="node${n.skip ? ' skip' : ''}${ui.node === n.id ? ' sel' : ''}" data-node="${esc(n.id)}"><span class="dot ${esc(st)}"></span><span class="t">${esc(nodeTitle(n))}</span></button>${n.children.length ? treeHtml(n.children) : ''}</li>`;
+    return `<li><button type="button" class="node${n.skip ? ' skip' : ''}${ui.node === n.id ? ' sel' : ''}" data-node="${esc(n.id)}"><span class="dot ${esc(st)}"></span><span class="t" title="${esc(originalTitle(n))}">${esc(nodeTitle(n))}</span></button>${n.children.length ? treeHtml(n.children) : ''}</li>`;
   }).join('')}</ul>`;
 }
 
@@ -160,13 +162,22 @@ function nodePane() {
   // Said only when it matters: an older skill version, or a new summary on its way.
   const notes = [];
   if (s.writing) notes.push(`<p class="state-line${st === 'failed' ? ' err' : ''}">${esc(st === 'failed' ? tr('n_failed') : tr('rewriting'))}</p>`);
-  else if (s.skillVersion && result.skillVersion < s.skillVersion) notes.push(`<p class="old-line">${esc(tr('oldVersion'))}</p>`);
+  else if (s.old) notes.push(`<p class="old-line">${esc(tr('oldVersion'))}</p>`);
   return `<div class="article"><h1>${esc(title)}</h1>${notes.join('')}<div class="summary">${summaryHtml(result.output, result.data)}</div>${tools}</div>`;
 }
 
+/** Parts in the contents that will be summarized (skipped ones left out). */
+const countParts = (nodes) => nodes.reduce((n, x) => n + (x.skip ? 0 : 1 + countParts(x.children)), 0);
+
 function startPane() {
   const list = methods || [];
-  return `<div class="start"><h2>${esc(tr('startTitle'))}</h2>
+  // Step 1: the contents, made again when they look wrong. Step 2: the summary.
+  return `<div class="start"><h2>${esc(tr('contentsTitle'))}</h2>
+    <p class="muted">${esc(tr(`toc_src_${book.toc.source}`))}</p>
+    <p>${esc(tr('partsCount', { n: countParts(book.toc.nodes) }))}</p>
+    <p><button class="btn" type="button" data-act="remakeAsk">${esc(tr('remake'))}</button></p>
+  </div>
+  <div class="start"><h2>${esc(tr('startTitle'))}</h2>
     ${list.length ? `<div class="radios" role="radiogroup">${list.map((m) => `<button type="button" class="radio${ui.method === m.id ? ' on' : ''}" role="radio" aria-checked="${ui.method === m.id}" data-method="${esc(m.id)}"><span class="ring"></span><span><b>${esc(m.name)}</b>${m.description ? `<span class="desc">${esc(m.description)}</span>` : ''}</span></button>`).join('')}</div>`
     : `<p class="muted">${esc(tr('noMethods'))}</p><p><a class="btn" href="#settings/methods">${esc(tr('toSettings'))}</a></p>`}
     ${ui.startError ? `<p class="note err">${esc(ui.startError)}</p>` : ''}
@@ -191,7 +202,9 @@ function renderBook() {
   }
   if (started() && !ui.node) ui.node = 'book';
   const bookRow = started() ? `<ul class="tree"><li><button type="button" class="node top${ui.node === 'book' ? ' sel' : ''}" data-node="book"><span class="dot ${esc(book.nodes.book || '')}"></span><span class="t">${esc(tr('bookSummary'))}</span></button></li></ul>` : '';
-  main.innerHTML = `<div class="layout"><aside class="side">${bookRow}${treeHtml(book.toc.nodes)}</aside>
+  // Once started, where the contents came from and remaking them sit under the tree.
+  const from = started() && book.toc.source ? `<div class="toc-source"><span>${esc(tr(`toc_src_${book.toc.source}`))}</span><button class="linkbtn" type="button" data-act="remakeAsk">${esc(tr('remake'))}</button></div>` : '';
+  main.innerHTML = `<div class="layout"><aside class="side">${bookRow}${treeHtml(book.toc.nodes)}${from}</aside>
     <section class="detail">${started() ? nodePane() : startPane()}</section></div>`;
 }
 
@@ -263,6 +276,14 @@ function renderDialog() {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg att-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('attempts'))}">${head(tr('attempts'))}<div class="dlg-body">${attemptsBody()}</div></section></div>`;
     return;
   }
+  if (modal.type === 'remake') {
+    $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('remake'))}" id="remakeForm">
+      ${head(tr('remake'))}<div class="dlg-body">
+        <p class="help">${esc(tr(started() ? 'remakeHelpStarted' : 'remakeHelp'))}</p>
+        <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('remaking') : tr('remake'))}</button></div>
+      </div></form></div>`;
+    return;
+  }
   if (modal.type === 'cancel') {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('cancelRun'))}" id="cancelForm">
       ${head(tr('cancelRun'))}<div class="dlg-body">
@@ -286,6 +307,19 @@ function renderDialog() {
       <label class="field">${esc(tr('resumReason'))}<textarea id="resumReason" maxlength="1000" rows="3"></textarea></label>
       <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('resummarize'))}</button></div>
     </div></form></div>`;
+}
+
+async function submitRemake() {
+  modal.busy = true;
+  renderDialog();
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/contents`, { method: 'POST' });
+  modal = null;
+  renderDialog();
+  if (!r.ok) toast(tr('failed'));
+  Object.assign(ui, { node: null, loaded: null, summary: null });
+  methods = null;
+  await loadBook(book.id);
+  renderBook();
 }
 
 async function submitCancel() {
@@ -358,8 +392,8 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['methods', 'methods'], ['connections', 'connections'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['methods', 'connections', 'registers', 'memory']; // panes saved with the Save button; the rest apply at once
+const PANES = [['methods', 'methods'], ['connections', 'connections'], ['tocReader', 'tocPane'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
+const SAVED_PANES = ['methods', 'connections', 'tocReader', 'registers', 'memory']; // panes saved with the Save button; the rest apply at once
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -469,6 +503,20 @@ function setRegister(name, lang, text) {
   sd.note = '';
 }
 
+/** The model that reads a PDF's contents page at registration, or none (headings only). */
+function tocPane() {
+  const st = sd.settings;
+  const t = (st.tocReader ||= { connection: '', model: '' });
+  const models = t.connection ? sd.models[t.connection] : null;
+  if (t.connection && models === undefined) loadModels(t.connection);
+  const modelCtl = models?.length
+    ? `<select data-toc="model">${opt('', '', t.model)}${models.map((x) => opt(x.id, x.id, t.model)).join('')}</select>`
+    : `<input data-toc="model" value="${esc(t.model)}" spellcheck="false">`;
+  return `<h3>${esc(tr('tocPane'))}</h3><p class="help">${esc(tr('toc_help'))}</p>
+    ${row(tr('f_connection'), `<select data-toc="connection">${opt('', tr('toc_none'), t.connection)}${st.connections.map((c) => opt(c.id, c.name, t.connection)).join('')}</select>`)}
+    ${t.connection ? row(tr('f_model'), modelCtl) : ''}`;
+}
+
 function memoryPaneHtml() {
   const m = sd.settings.memory;
   return `<h3>${esc(tr('memoryPane'))}</h3>
@@ -496,6 +544,7 @@ function renderSettings(pane) {
   const body = pane === 'methods' ? methodsPane()
     : pane === 'connections' ? connectionsPane()
     : pane === 'registers' ? registersPane()
+    : pane === 'tocReader' ? tocPane()
       : pane === 'memory' ? memoryPaneHtml()
         : pane === 'theme'
           ? `<h3>${esc(tr('theme'))}</h3><p class="help">${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`
@@ -541,6 +590,9 @@ function settingsInput(el, redraw) {
     const c = st.connections.find((x) => x.id === sd.sel.connection);
     c[el.dataset.c] = val;
     if (el.dataset.c === 'baseUrl') { delete sd.models[c.id]; delete sd.checks[c.id]; }
+  } else if (el.dataset.toc) {
+    st.tocReader[el.dataset.toc] = val;
+    if (el.dataset.toc === 'connection') st.tocReader.model = '';
   } else if (el.dataset.mem) {
     st.memory[el.dataset.mem] = val;
   } else return;
@@ -626,6 +678,7 @@ document.addEventListener('click', async (e) => {
     case 'attempts': return openAttempts();
     case 'resumOld': modal = { type: 'resumOld' }; return renderDialog();
     case 'cancelAsk': modal = { type: 'cancel' }; return renderDialog();
+    case 'remakeAsk': modal = { type: 'remake' }; return renderDialog();
     case 'resum': modal = { type: 'resum' }; renderDialog(); return $('#resumReason').focus();
     case 'signOut': await api('/api/auth/logout', { method: 'POST' }); return location.reload();
     default:
@@ -640,6 +693,7 @@ document.addEventListener('change', (e) => { if (sd && e.target.matches('select,
 
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }
+  if (e.target.id === 'remakeForm') { e.preventDefault(); if (!modal?.busy) submitRemake(); }
   if (e.target.id === 'cancelForm') { e.preventDefault(); if (!modal?.busy) submitCancel(); }
   if (e.target.id === 'resumOldForm') { e.preventDefault(); if (!modal?.busy) submitResumOld(); }
   if (e.target.id === 'resumForm') { e.preventDefault(); if (!modal?.busy) submitResum(); }

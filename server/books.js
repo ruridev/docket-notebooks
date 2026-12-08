@@ -1,6 +1,7 @@
 // The registered books, in data/books/<id>/:
 //   book.json         what the file was (path, size, sha256), its title, table of contents and status
 //   text/pages.json   the text read from the file once; everything later works from this copy
+//   text/marks.json   the file's own outline (PDF bookmarks, Markdown headings), to make the contents again
 // The book file itself is never copied or changed.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -8,6 +9,7 @@ import path from 'node:path';
 import { readJson, writeJson } from './store.js';
 import { extractFile, KINDS } from './extract.js';
 import { buildToc, looksScanned } from './toc.js';
+import { outlineFromHeadings } from './headings.js';
 
 const ID = /^[0-9a-f]{12}$/;
 
@@ -30,6 +32,8 @@ export class Books {
     this.roots = roots.map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
     this.extractOpts = extract;
     this.adding = new Set();
+    // Set by the app: reads a PDF's contents page with the chosen model (server/tocreader.js).
+    this.readToc = async () => null;
     // Set by the app: what the list and the book page show about the summary (server/runs.js).
     this.describe = () => ({});
     this.details = () => ({});
@@ -86,6 +90,7 @@ export class Books {
       if (!doc.ok) return { error: doc.error };
       const id = crypto.randomBytes(6).toString('hex');
       const scanned = looksScanned(doc.pages);
+      const marks = { kind: doc.kind, outline: doc.outline };
       const book = {
         id,
         title: doc.title || path.basename(file, path.extname(file)),
@@ -94,14 +99,51 @@ export class Books {
         pages: doc.pages.length,
         addedAt: new Date().toISOString(),
         status: scanned ? 'unreadable' : 'draft',
-        toc: scanned ? null : buildToc(doc),
+        toc: scanned ? null : await this.contents(marks, doc.pages),
       };
       writeJson(this.file(id, 'text', 'pages.json'), doc.pages);
+      writeJson(this.file(id, 'text', 'marks.json'), marks);
       writeJson(this.file(id, 'book.json'), book);
       return { book: summary(book) };
     } finally {
       this.adding.delete(hash);
     }
+  }
+
+  /**
+   * The contents from the file's own outline; for a PDF without bookmarks, from its contents page and
+   * headings (server/headings.js) before falling back to groups of pages.
+   */
+  async contents(marks, pages) {
+    const doc = { kind: marks.kind, pages, outline: marks.outline || [] };
+    if (doc.kind === 'pdf' && !doc.outline.length) {
+      const found = outlineFromHeadings(pages, await this.readToc(pages));
+      if (found) { doc.outline = found.outline; doc.outlineSource = found.source; }
+    }
+    return buildToc(doc);
+  }
+
+  /**
+   * Makes a book's contents again from its saved text, with the current rules and the model chosen for
+   * contents reading. The file's own outline comes from text/marks.json, or, for books added before it
+   * was kept, from the file when it is still there unchanged.
+   */
+  async rebuildContents(id) {
+    const b = this.get(id);
+    if (!b || b.status === 'unreadable') return { error: 'not_found' };
+    let marks = readJson(this.file(id, 'text', 'marks.json'), null);
+    if (!marks) {
+      marks = { kind: b.kind, outline: [] };
+      const ok = fs.existsSync(b.file.path) && (await sha256(b.file.path).catch(() => null)) === b.file.sha256;
+      if (ok) {
+        const doc = await extractFile(b.file.path, this.extractOpts);
+        if (doc.ok) marks = { kind: doc.kind, outline: doc.outline };
+      }
+      writeJson(this.file(id, 'text', 'marks.json'), marks);
+    }
+    const toc = await this.contents(marks, readJson(this.file(id, 'text', 'pages.json'), []));
+    this.update(id, (x) => { x.toc = toc; });
+    return { toc };
   }
 
   /** The book for its page: everything but the file path and the text. */

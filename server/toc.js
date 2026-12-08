@@ -42,7 +42,9 @@ export function textBetween(pages, start, end) {
 export function buildToc(doc) {
   const { pages } = doc;
   const docEnd = { page: pages.length, line: 0 };
-  let source = doc.kind === 'pdf' ? 'outline' : 'headings';
+  // Where the contents come from: outline (PDF bookmarks), markdown (headings), contents (the book's contents
+  // page with headings, server/headings.js), headings (large type), or pages (groups, when nothing else works).
+  let source = doc.outlineSource || (doc.kind === 'pdf' ? 'outline' : 'markdown');
   // Outline items in reading order, with their depth; items without a place are left out
   // (their children move up to the item's parent).
   const flat = [];

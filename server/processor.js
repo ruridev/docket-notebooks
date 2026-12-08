@@ -9,11 +9,15 @@
 //   transient  tries + 1; tried again after RETRY_DELAYS (±20%); failed for good after MAX_TRIES
 //   permanent  failed at once
 // A failed unit waits for "try again"; the parts above it wait for it.
+import crypto from 'node:crypto';
 import { OUTPUTS } from './outputs.js';
 import { buildCall, inLanguage } from './prompt.js';
 import { ProviderError } from './providers/error.js';
 
 export const MAX_TRIES = 3;
+
+/** A short fingerprint of the register text a unit was written with, to tell when it has been changed since. */
+export const registerHashOf = (text) => crypto.createHash('sha256').update(String(text || '')).digest('hex').slice(0, 12);
 export const RETRY_DELAYS = [2 * 60_000, 10 * 60_000];
 const BREAKER_FIRST = 60_000;
 const BREAKER_MAX = 30 * 60_000;
@@ -149,7 +153,10 @@ export class Processor {
       if (!data) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: answer.raw, model: answer.model });
       if (!inLanguage(call.output, data, book.method.language)) throw Object.assign(new ProviderError('transient', 'wrong_language'), { raw: answer.raw, model: answer.model });
       const ms = this.now() - started;
+      const title = call.titled && typeof answer.json?.title === 'string' ? answer.json.title.trim().slice(0, 300) || null : null;
+      const registerHash = registerHashOf(call.register);
       this.work.saveResult(book.id, unit.id, {
+        title, registerHash,
         unit: unit.id, node: unit.node, kind: unit.kind, output: call.output, data,
         method: book.method.name, connection: book.method.connection.kind, model: answer.model || book.method.model || '',
         effort: book.method.effort || '', skill: skill.name, skillVersion: skill.version, language: book.method.language,
@@ -158,6 +165,8 @@ export class Processor {
       this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: true, model: answer.model || '', ms, tokens: answer.usage || null, raw: answer.raw });
       unit.status = 'done';
       unit.skillVersion = skill.version;
+      unit.registerHash = registerHash;
+      unit.title = title;
       delete unit.retryAt;
       delete unit.fail;
       delete unit.hint;
@@ -165,7 +174,8 @@ export class Processor {
       this.breaker = null;
     } catch (e) {
       // Canceled: the try is kept in the log; the unit stays as the cancel left it.
-      if (cur.canceled) this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: false, kind: 'canceled', code: 'canceled', ms: this.now() - started });
+      // (Not when the book's plan is gone: its contents are being made again.)
+      if (cur.canceled) { if (this.work.plan(book.id)) this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: false, kind: 'canceled', code: 'canceled', ms: this.now() - started }); }
       else this.failure(book, plan, unit, ctrl.signal.aborted && !(e instanceof ProviderError) ? new ProviderError('transient', 'timeout') : e, started);
     } finally {
       clearTimeout(timer);

@@ -65,7 +65,7 @@ test('Markdown headings become the outline; one heading over everything is the t
   assert.deepEqual(doc.outline.map((o) => o.title), ['Part One', 'Part Two']);
   assert.deepEqual(doc.outline[0].children.map((o) => o.title), ['Detail']);
   const toc = buildToc(doc);
-  assert.equal(toc.source, 'headings');
+  assert.equal(toc.source, 'markdown');
   assert.equal(toc.nodes[0].children[0].title, 'Detail');
 });
 
