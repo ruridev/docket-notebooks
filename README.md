@@ -28,7 +28,9 @@ Open http://127.0.0.1:4630 and create your account. Details: [docs/setup.md](doc
 
 ## Security
 
-docket-notebooks listens on `127.0.0.1` only and keeps the text of your books in `data/`, readable by your user only. It reads book files only from your home folder (or the folders in `DOCKET_NOTEBOOKS_ROOTS`), and talks to model servers on this PC only. Don't run it on a PC you share with other people. Details: [docs/SECURITY.md](docs/SECURITY.md).
+docket-notebooks listens on `127.0.0.1` only and keeps the text of your books in `data/`, readable by your user only. It reads book files only from your home folder (or the folders in `DOCKET_NOTEBOOKS_ROOTS`), and talks to model servers on this PC only. Don't run it on a PC you share with other people.
+
+A summary method that uses [Claude Code](https://claude.com/claude-code) sends the book's text to the Claude Code CLI on your PC (`claude`), with no tools, so it cannot read or change files. The text then goes to Anthropic as with any Claude Code use. A method that uses a model server on this PC keeps the text on this PC. Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Documentation
 

@@ -64,10 +64,19 @@ function renderBooks() {
   const main = $('#main');
   if (!books) { main.innerHTML = ''; return; }
   if (!books.length) { main.innerHTML = `<div class="page"><p class="empty">${esc(tr('noBooks'))}</p></div>`; return; }
-  main.innerHTML = `<div class="page"><div class="blist">${books.map((b) => `<a class="brow" href="#book/${esc(b.id)}">
-    <span class="btitle">${bookName(b)}${b.hasOld ? ` <span class="badge">${esc(tr('canRedo'))}</span>` : ''}</span>
-    ${b.progress ? bar(b.progress, b.state === 'done') : ''}
-    <span class="bstate st-${esc(b.state)}">${esc(tr(`st_${b.state}`))}</span></a>`).join('')}</div></div>`;
+  // A shelf: each book is a cover standing on a plank. The cover shows the title (in the summary's language
+  // first, once there is one); a book still being summarized shows its state and progress on it.
+  main.innerHTML = `<div class="page"><div class="shelf">${books.map((b) => {
+    const color = [...b.id].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 8;
+    const full = b.localTitle ? `${b.localTitle} / ${b.title}` : b.title;
+    return `<a class="slot" href="#book/${esc(b.id)}" title="${esc(full)}"><span class="cover c${color}">
+      ${b.hasOld ? `<span class="badge">${esc(tr('canRedo'))}</span>` : ''}
+      <span class="ctitle">${esc(b.localTitle || b.title)}</span>
+      ${b.localTitle ? `<span class="corig">${esc(b.title)}</span>` : ''}
+      ${b.state === 'done' ? '' : `<span class="cstate st-${esc(b.state)}">${esc(tr(`st_${b.state}`))}</span>`}
+      ${b.progress && b.state !== 'done' ? bar(b.progress, false) : ''}
+    </span></a>`;
+  }).join('')}</div></div>`;
 }
 
 // ---------- book ----------

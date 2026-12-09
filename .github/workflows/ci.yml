@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -26,10 +26,8 @@ jobs:
       - name: Install
         run: npm ci
 
-      # Some tests still assume POSIX paths and symlinks, so on Windows they are reported but don't fail the run
       - name: Test
         run: npm test
-        continue-on-error: ${{ runner.os == 'Windows' }}
 
       # Catches code that only runs on some systems and crashes at startup: the server must print its URL
       # and still be running a few seconds later
