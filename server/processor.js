@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { OUTPUTS } from './outputs.js';
 import { buildCall, inLanguage } from './prompt.js';
 import { ProviderError } from './providers/error.js';
+import { estimateTokens } from './tokens.js';
 
 export const MAX_TRIES = 3;
 
@@ -147,7 +148,11 @@ export class Processor {
     try {
       const results = this.work.results(book.id, unit.deps);
       const call = buildCall({ book, pages: this.work.pages(book.id), plan, unit, skill, results, hint: unit.hint || '' });
-      const maxTokens = Math.min(book.method.maxOutputTokens, skill.maxOutputTokens || Infinity);
+      const base = Math.min(book.method.maxOutputTokens, skill.maxOutputTokens || Infinity);
+      // Units that join summaries may take up to twice the answer limit when the context has room, so a
+      // long one finishes instead of being cut off and written again from the start.
+      const room = book.method.contextTokens - estimateTokens(call.system + call.user) - 512;
+      const maxTokens = unit.kind === 'combine' || unit.kind === 'book' ? Math.max(base, Math.min(base * 2, room)) : base;
       const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
       const data = OUTPUTS[call.output].check(answer.json);
       if (!data) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: answer.raw, model: answer.model });
@@ -159,12 +164,13 @@ export class Processor {
         title, registerHash,
         unit: unit.id, node: unit.node, kind: unit.kind, output: call.output, data,
         method: book.method.name, connection: book.method.connection.kind, model: answer.model || book.method.model || '',
-        effort: book.method.effort || '', skill: skill.name, skillVersion: skill.version, language: book.method.language,
+        effort: book.method.effort || '', skill: skill.name, skillVersion: skill.version, levelVersion: skill.levelVersions[unit.kind], language: book.method.language,
         inputTokens: answer.usage?.input ?? null, outputTokens: answer.usage?.output ?? null, ms, at: new Date(this.now()).toISOString(), hint: unit.hint || null,
       });
       this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: true, model: answer.model || '', ms, tokens: answer.usage || null, raw: answer.raw });
       unit.status = 'done';
       unit.skillVersion = skill.version;
+      unit.levelVersion = skill.levelVersions[unit.kind];
       unit.registerHash = registerHash;
       unit.title = title;
       delete unit.retryAt;

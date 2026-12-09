@@ -19,8 +19,8 @@ export function outputText(output, d) {
     if (s.heading) out.push(`## ${s.heading}`);
     for (const p of s.points) { out.push(`- ${p.text}`); for (const x of p.details) out.push(`  - ${x}`); }
   }
-  if (d.terms.length) out.push('## Terms', ...d.terms.map((t) => `- ${t.term}: ${t.text}`));
-  if (d.limits.length) out.push('## Limits', ...d.limits.map((l) => `- ${l}`));
+  if (d.terms?.length) out.push('## Terms', ...d.terms.map((t) => `- ${t.term}: ${t.text}`));
+  if (d.limits?.length) out.push('## Limits', ...d.limits.map((l) => `- ${l}`));
   if (d.closing) out.push(d.closing);
   return out.join('\n');
 }
@@ -38,7 +38,9 @@ const SCRIPTS = { ko: /[\uac00-\ud7af]/g, ja: /[\u3040-\u30ff\u4e00-\u9fff]/g, z
 export function inLanguage(output, data, language) {
   const re = SCRIPTS[language];
   if (!re) return true;
-  const text = outputText(output, data);
+  // Titles, quotations and asides kept in the book's language ('Working Backwards' (2021, St. Martin's Press)
+  // in a bibliography) don't count: text in title marks, quotation marks or parentheses is left out.
+  const text = outputText(output, data).replace(/『[^』]*』|「[^」]*」|《[^》]*》|“[^”]*”|‘[^’]*’|"[^"\n]*"|'[^'\n]{2,}'|\([^)\n]*\)/g, '');
   const letters = (text.match(/\p{L}/gu) || []).length;
   return letters === 0 || (text.match(re) || []).length >= letters * 0.5;
 }
@@ -87,22 +89,28 @@ export function buildCall({ book, pages, plan, unit, skill, results, hint = '', 
     }
     vars.inputs = parts.join('\n\n');
   }
-  // A part's own summary also gives the part's title in the output language, for the contents; the
-  // book's own title stays as the contents show it.
+  // A part's own summary also gives the part's title in the output language, for the contents, and the
+  // book's summary gives the book's title, shown next to the original.
   const node = unit.node && (unit.kind === 'section' || (unit.kind === 'combine' && !unit.group)) ? findNode(book.toc.nodes, unit.node) : null;
-  const schema = node ? withTitle(OUTPUTS[output].schema) : OUTPUTS[output].schema;
-  const titleAsk = node ? `
+  const named = node ? `the title of this part, ${JSON.stringify((label || nodeName)(node))}` : unit.kind === 'book' ? `the title of this book, ${JSON.stringify(book.title)}` : null;
+  const schema = named ? withTitle(OUTPUTS[output].schema) : OUTPUTS[output].schema;
+  const titleAsk = named ? `
 
-Also give title: the title of this part, ${JSON.stringify((label || nodeName)(node))}, in ${language}: translated when it is in another language, unchanged when it is already in ${language}. Keep numbering such as "Chapter 1" in the translated form.` : '';
+Also give title: ${named}, in ${language}: translated when it is in another language, unchanged when it is already in ${language}. Keep numbering such as "Chapter 1" in the translated form.` : '';
   return {
     system: fill(skill.system, vars),
-    user: fill(skill.prompts[unit.kind], vars) + titleAsk,
+    user: fill(skill.prompts[unit.kind], vars) + titleAsk + (unit.group ? GROUP_ASK : ''),
     schema,
     output,
-    titled: Boolean(node),
+    titled: Boolean(named),
     register: vars.register,
   };
 }
+
+// A group joins several parts' summaries only so that the part above can read them in one call; nobody
+// reads it on its own. Without this it tends to keep every detail of every part and run past the answer
+// limit.
+const GROUP_ASK = '\n\nThese notes are an intermediate step: the part above will read them together with others, and each part listed here keeps its own full notes. For each part, give only its main claims and what it concludes, in a few points; leave out examples, numbers and other details unless a claim rests on them.';
 
 const withTitle = (schema) => ({ ...schema, required: ['title', ...schema.required], properties: { title: { type: 'string' }, ...schema.properties } });
 

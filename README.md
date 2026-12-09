@@ -4,11 +4,14 @@
 
 <p align="center">Summarize the books on your PC chapter by chapter, and read the notes.</p>
 
-docket-notebooks is a local web app for studying. You add a book file from your PC (a PDF with a text layer, a text file or Markdown), it reads the text once and builds the table of contents from the PDF's bookmarks or the headings, and then summarizes it part by part with the language model you choose: a model server on your PC (llama.cpp's llama-server, Ollama, LM Studio and others) or Claude Code.
+docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown): it reads the text once, builds the contents from the PDF's bookmarks or, when there are none, from the book's own contents page and headings, and summarizes it part by part with the language model you choose: a model server on your PC (llama.cpp's llama-server, Ollama, LM Studio and others) or Claude Code.
 
-It is being built. Today it adds books, shows their contents and summarizes them with a model server on your PC, one call at a time and only while enough memory is free; reading the notes in the app comes next.
+- **Contents first**: check the contents before summarizing, and make them again when they look wrong.
+- **Bottom up**: long parts are read in pieces, chapters are written from their sections, and the book summary comes last. One model call at a time, and only while enough memory is free.
+- **Read as you go**: each part shows its notes as soon as they are done, with every attempt and its raw answer one click away.
+- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app, and you can add your own.
 
-Everything runs on your machine, and the book file itself is never copied or changed.
+Everything runs on your machine. The book file itself is never copied or changed, and nothing is sent anywhere except to the model you set up.
 
 ## Getting started
 
@@ -21,11 +24,19 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:4630 and create your account.
+Open http://127.0.0.1:4630 and create your account. Details: [docs/setup.md](docs/setup.md).
 
 ## Security
 
-docket-notebooks listens on `127.0.0.1` only and keeps the text of your books in `data/`, readable by your user only. It reads book files only from your home folder (or the folders in `DOCKET_NOTEBOOKS_ROOTS`). Don't run it on a PC you share with other people.
+docket-notebooks listens on `127.0.0.1` only and keeps the text of your books in `data/`, readable by your user only. It reads book files only from your home folder (or the folders in `DOCKET_NOTEBOOKS_ROOTS`), and talks to model servers on this PC only. Don't run it on a PC you share with other people. Details: [docs/SECURITY.md](docs/SECURITY.md).
+
+## Documentation
+
+- [Setup](docs/setup.md): requirements, first run, options, troubleshooting
+- [Usage](docs/usage.md): adding books, contents, summary methods, reading
+- [Skills](docs/skills.md): how the notes are written, and writing your own skill
+- [Security](docs/SECURITY.md): what docket-notebooks reads, writes and sends, and how to report a vulnerability
+- [Development](docs/development.md): tests
 
 ## License
 

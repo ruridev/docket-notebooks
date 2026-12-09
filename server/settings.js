@@ -1,5 +1,6 @@
 // The settings page's data, in data/settings.json:
 //   connections  where summaries are written: { id, kind: 'local', name, baseUrl, checkLoaded, jsonSchema }
+//                or { id, kind: 'claude', name, bin } (the Claude Code command, 'claude' when on PATH)
 //   methods      summary methods: { id, name, description, connection, model, effort, skill, language,
 //                contextTokens, maxOutputTokens, timeoutSec }
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
@@ -11,6 +12,7 @@
 import crypto from 'node:crypto';
 import { readJson, writeJson } from './store.js';
 import { localBase } from './providers/local.js';
+import { CLAUDE_EFFORTS } from './providers/claude.js';
 
 export const DEFAULTS = {
   connections: [],
@@ -21,8 +23,8 @@ export const DEFAULTS = {
 };
 const REGISTER = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REG_LANG = /^([a-z]{2}|default)$/;
-const KINDS = ['local'];
-const EFFORTS = { local: ['off', 'on'] };
+const KINDS = ['local', 'claude'];
+const EFFORTS = { local: ['off', 'on'], claude: CLAUDE_EFFORTS };
 export const LANGUAGES = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 
 const ID = /^[a-z0-9]{1,16}$/;
@@ -44,6 +46,7 @@ export function checkSettings(input, { skillNames = [] } = {}) {
       if (!localBase(c.baseUrl)) return { error: 'address', at: i };
       Object.assign(conn, { baseUrl: str(c.baseUrl, 300), checkLoaded: c.checkLoaded !== false, jsonSchema: c.jsonSchema !== false });
     }
+    if (kind === 'claude') conn.bin = str(c.bin, 500) || 'claude';
     out.connections.push(conn);
   }
   const ids = new Set(out.connections.map((c) => c.id));
@@ -131,6 +134,13 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       if (r.error) return { status: 400, body: r };
       settings.save(r.settings);
       return { status: 200, body: { settings: r.settings } };
+    }
+    // One skill's files, to read on the settings page.
+    const k = pathname.match(/^\/api\/skills\/([a-z0-9-]{1,64})$/);
+    if (k && req.method === 'GET') {
+      const skill = skills.get(k[1]);
+      if (!skill) return { status: 404, body: { error: 'not_found' } };
+      return { status: 200, body: { skill: { name: skill.name, title: skill.title, version: skill.version, output: skill.output, source: skill.source, system: skill.system, prompts: skill.prompts } } };
     }
     if (pathname === '/api/connections/check' && req.method === 'POST') {
       const c = (await body())?.connection;

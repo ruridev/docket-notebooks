@@ -41,10 +41,12 @@ export class Runs {
 
   /** The skill version a done unit was written with (results from before it was kept on the unit are read). */
   versionOf(bookId, unit) {
-    if (unit.skillVersion === undefined || unit.registerHash === undefined) {
+    if (unit.skillVersion === undefined || unit.registerHash === undefined || unit.levelVersion === undefined) {
       const r = this.work.result(bookId, unit.id);
       if (unit.skillVersion === undefined) unit.skillVersion = r?.skillVersion ?? null;
       if (unit.registerHash === undefined) unit.registerHash = r?.registerHash ?? null;
+      // Notes written before levels had versions were written with each level's first version.
+      if (unit.levelVersion === undefined) unit.levelVersion = r?.levelVersion ?? 1;
     }
     return unit.skillVersion;
   }
@@ -53,17 +55,20 @@ export class Runs {
   currentOf(book) {
     const skill = this.skills.get(book.method?.skill);
     if (!skill) return null;
-    return { version: skill.version, register: registerHashOf(skill.register ? skill.register[book.method.language] || skill.register.default || '' : '') };
+    return { version: skill.version, levels: skill.levelVersions, register: registerHashOf(skill.register ? skill.register[book.method.language] || skill.register.default || '' : '') };
   }
 
   /**
-   * Written with an earlier version of the skill, or with register text changed since on the settings
-   * page (notes written before the register was kept count by version only).
+   * Written with an earlier version of the skill's shared instructions or of the level file this unit
+   * used, or with register text changed since on the settings page (notes written before the register
+   * was kept count by version only).
    */
   isOld(book, unit, current = this.currentOf(book)) {
     if (!current) return false;
     const v = this.versionOf(book.id, unit);
-    return (v !== null && v < current.version) || (unit.registerHash != null && unit.registerHash !== current.register);
+    return (v !== null && v < current.version)
+      || (v !== null && unit.levelVersion < (current.levels[unit.kind] ?? 1))
+      || (unit.registerHash != null && unit.registerHash !== current.register);
   }
 
   /**
@@ -83,6 +88,37 @@ export class Runs {
           : fin?.status === 'done' ? (this.isOld(book, fin, current) ? 'old' : 'done')
             : units.some((u) => u.status === 'canceled') ? 'canceled'
               : units.some((u) => u.status === 'done') ? 'partial' : 'pending';
+    }
+    return out;
+  }
+
+  /**
+   * For each part that can't finish because something it is made from failed: the parts that failed
+   * ('book' for a failed unit of the book summary). Parts that failed themselves are not listed.
+   */
+  blockedBy(plan) {
+    const byId = new Map(plan.units.map((u) => [u.id, u]));
+    const failedBelow = new Map(); // unit id -> Set of failed part ids under it
+    const below = (u) => {
+      if (failedBelow.has(u.id)) return failedBelow.get(u.id);
+      const set = new Set();
+      failedBelow.set(u.id, set);
+      for (const d of u.deps) {
+        const dep = byId.get(d);
+        if (!dep) continue;
+        if (dep.status === 'failed') set.add(dep.node || 'book');
+        for (const x of below(dep)) set.add(x);
+      }
+      return set;
+    };
+    const out = {};
+    const nodes = new Set([...plan.units.map((u) => u.node).filter(Boolean), ...(plan.bookUnit ? ['book'] : [])]);
+    for (const node of nodes) {
+      const units = this.unitsOf(plan, node);
+      if (units.some((u) => u.status === 'failed')) continue;
+      const set = new Set();
+      for (const u of units) if (u.status !== 'done') for (const x of below(u)) if (x !== node) set.add(x);
+      if (set.size) out[node] = [...set];
     }
     return out;
   }
@@ -109,7 +145,7 @@ export class Runs {
     const r = this.work.result(id, fin.id);
     const writing = this.unitsOf(plan, node).some((u) => u.status !== 'done');
     return { status: 200, body: {
-      result: r && { title: r.title || null, output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill, skillVersion: r.skillVersion,
+      result: r && { title: r.title || null, kind: r.kind, levelVersion: r.levelVersion ?? 1, output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill, skillVersion: r.skillVersion,
         language: r.language, at: r.at, ms: r.ms, inputTokens: r.inputTokens, outputTokens: r.outputTokens, rev: r.rev, hint: r.hint },
       old: fin.status === 'done' && this.isOld(book, fin),
       writing,
@@ -161,7 +197,16 @@ export class Runs {
       progress: this.progress(plan),
       // Some part was written with an earlier skill version and can be summarized again.
       hasOld: Boolean(plan && book.method && this.oldUnits(book, plan).length),
+      // The book's title in the summary's language, from the book summary, when it differs from the original.
+      localTitle: plan ? this.bookTitle(book, plan) : null,
     };
+  }
+
+  bookTitle(book, plan) {
+    const u = this.finalUnit(plan, 'book');
+    if (!u || (u.status !== 'done' && !u.title)) return null;
+    if (u.title === undefined) u.title = this.work.result(book.id, u.id)?.title ?? null;
+    return u.title && u.title !== book.title ? u.title : null;
   }
 
   /** The book page also gets each part's state and, while the next unit waits, why. */
@@ -170,6 +215,7 @@ export class Runs {
     return {
       nodes: this.nodeStates(book, plan),
       titles: plan ? this.titles(book, plan) : {},
+      blockedBy: plan ? this.blockedBy(plan) : {},
       wait: this.processor.waits.get(book.id) || null,
       // How many units "write the old parts again" would run; 0 hides it.
       oldUnits: plan && book.method ? this.oldUnits(book, plan).length : 0,

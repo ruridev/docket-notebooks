@@ -65,7 +65,7 @@ function renderBooks() {
   if (!books) { main.innerHTML = ''; return; }
   if (!books.length) { main.innerHTML = `<div class="page"><p class="empty">${esc(tr('noBooks'))}</p></div>`; return; }
   main.innerHTML = `<div class="page"><div class="blist">${books.map((b) => `<a class="brow" href="#book/${esc(b.id)}">
-    <span class="btitle">${esc(b.title)}${b.hasOld ? ` <span class="badge">${esc(tr('canRedo'))}</span>` : ''}</span>
+    <span class="btitle">${bookName(b)}${b.hasOld ? ` <span class="badge">${esc(tr('canRedo'))}</span>` : ''}</span>
     ${b.progress ? bar(b.progress, b.state === 'done') : ''}
     <span class="bstate st-${esc(b.state)}">${esc(tr(`st_${b.state}`))}</span></a>`).join('')}</div></div>`;
 }
@@ -156,14 +156,17 @@ function nodePane() {
       ${st === 'failed' ? `<button class="btn btn-sm" type="button" data-act="retry">${esc(tr('retry'))}</button>` : ''}
       <button class="btn btn-sm" type="button" data-act="attempts">${esc(tr('attempts'))}</button>
       ${result && !s.writing ? `<button class="btn btn-sm" type="button" data-act="resum">${esc(tr('resummarize'))}</button>` : ''}</div>` : '';
+  // Something this part is made from failed: say which, so it can be tried again from there.
+  const blockers = (book.blockedBy?.[ui.node] || []).map((id) => (id === 'book' ? { id, t: tr('bookSummary') } : { id, t: nodeTitle(findNode(book.toc.nodes, id)) }));
+  const blocked = blockers.length ? `<div class="blocked"><p>${esc(tr('blockedBy'))}</p><ul>${blockers.map((b) => `<li><button type="button" class="linkbtn" data-node="${esc(b.id)}">${esc(b.t)}</button></li>`).join('')}</ul></div>` : '';
   if (!result) {
-    return `<div class="article"><h1>${esc(title)}</h1><p class="state-line${st === 'failed' ? ' err' : ''}">${esc(line)}</p>${tools}</div>`;
+    return `<div class="article"><h1>${esc(title)}</h1><p class="state-line${st === 'failed' ? ' err' : ''}">${esc(line)}</p>${blocked}${tools}</div>`;
   }
   // Said only when it matters: an older skill version, or a new summary on its way.
   const notes = [];
   if (s.writing) notes.push(`<p class="state-line${st === 'failed' ? ' err' : ''}">${esc(st === 'failed' ? tr('n_failed') : tr('rewriting'))}</p>`);
   else if (s.old) notes.push(`<p class="old-line">${esc(tr('oldVersion'))}</p>`);
-  return `<div class="article"><h1>${esc(title)}</h1>${notes.join('')}<div class="summary">${summaryHtml(result.output, result.data)}</div>${tools}</div>`;
+  return `<div class="article"><h1>${esc(title)}</h1>${notes.join('')}${blocked}<div class="summary">${summaryHtml(result.output, result.data)}</div>${tools}</div>`;
 }
 
 /** Parts in the contents that will be summarized (skipped ones left out). */
@@ -188,7 +191,7 @@ function renderBook() {
   const main = $('#main');
   $('#hdrTools').innerHTML = '';
   if (!book) { $('#hdrMid').innerHTML = ''; main.innerHTML = ''; return; }
-  $('#hdrMid').innerHTML = `<span class="cur-name">${esc(book.title)}</span>`;
+  $('#hdrMid').innerHTML = `<span class="cur-name">${bookName(book)}</span>`;
   if (book.status === 'unreadable') {
     main.innerHTML = `<div class="page"><p class="empty">${esc(tr('unreadable'))}</p></div>`;
     return;
@@ -207,6 +210,9 @@ function renderBook() {
   main.innerHTML = `<div class="layout"><aside class="side">${bookRow}${treeHtml(book.toc.nodes)}${from}</aside>
     <section class="detail">${started() ? nodePane() : startPane()}</section></div>`;
 }
+
+// The title in the summary's language first, then the original after a slash, once the book summary gave one.
+const bookName = (b) => (b.localTitle ? `${esc(b.localTitle)}<span class="orig"> / ${esc(b.title)}</span>` : esc(b.title));
 
 async function loadBook(id) {
   const res = await api(`/api/books/${encodeURIComponent(id)}`);
@@ -252,7 +258,7 @@ function attemptsBody() {
   const about = result ? `<dl class="about">
       <dt>${esc(tr('aboutMethod'))}</dt><dd>${esc(result.method)}</dd>
       <dt>${esc(tr('f_model'))}</dt><dd>${esc(result.model || '-')}</dd>
-      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(tr('skillVer', { name: result.skill, v: result.skillVersion }))}</dd>
+      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(tr('skillVer', { name: result.skill, v: result.skillVersion, level: result.kind, lv: result.levelVersion }))}</dd>
       <dt>${esc(tr('aboutAt'))}</dt><dd>${esc(when(result.at))}</dd>
       <dt>${esc(tr('aboutTook'))}</dt><dd>${esc(minSec(result.ms))}</dd>
       ${result.hint ? `<dt>${esc(tr('aboutHint'))}</dt><dd>${esc(result.hint)}</dd>` : ''}
@@ -392,8 +398,10 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['methods', 'methods'], ['connections', 'connections'], ['tocReader', 'tocPane'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['methods', 'connections', 'tocReader', 'registers', 'memory']; // panes saved with the Save button; the rest apply at once
+const PANES = [['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
+const SAVED_PANES = ['methods', 'connections', 'tocReader', 'registers', 'memory'];
+// Panes that read the settings but have nothing to save
+const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -418,7 +426,8 @@ async function loadModels(connId) {
   const r = await api('/api/connections/check', { method: 'POST', body: { connection: c } });
   if (r.data.models) {
     sd.models[connId] = r.data.models;
-    const loaded = r.data.models.filter((m) => m.loaded).map((m) => m.id);
+    const loaded = c.kind === 'claude' ? [] : r.data.models.filter((m) => m.loaded).map((m) => m.id);
+    if (c.kind === 'claude') { sd.checks[connId] = tr('conn_ok_cli'); if (route().view === 'settings') renderSettings(route().pane); return; }
     sd.checks[connId] = loaded.length ? tr('conn_ok', { models: loaded.join(', ') }) : tr('conn_ok_none');
   } else {
     sd.models[connId] = null;
@@ -443,7 +452,9 @@ function methodsPane() {
       ${row(tr('f_desc'), `<input data-m="description" value="${esc(m.description)}" maxlength="200">`)}
       ${row(tr('f_connection'), `<select data-m="connection">${st.connections.map((c) => opt(c.id, c.name, m.connection)).join('')}</select>`)}
       ${row(tr('f_model'), modelCtl)}
-      ${row(tr('f_effort'), `<select data-m="effort">${opt('off', tr('eff_off'), m.effort)}${opt('on', tr('eff_on'), m.effort)}</select>`)}
+      ${row(tr('f_effort'), `<select data-m="effort">${st.connections.find((c) => c.id === m.connection)?.kind === 'claude'
+        ? ['', 'low', 'medium', 'high', 'xhigh', 'max'].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')
+        : opt('off', tr('eff_off'), m.effort) + opt('on', tr('eff_on'), m.effort)}</select>`)}
       ${row(tr('f_skill'), `<select data-m="skill">${sd.skills.map((k) => opt(k.name, k.title, m.skill)).join('')}</select>`)}
       ${row(tr('f_language'), `<select data-m="language">${OUT_LANGS.map((l) => opt(l, l === 'auto' ? tr('lang_auto') : LANG_NAMES[l], m.language)).join('')}</select>`)}
       <h4>${esc(tr('limits'))}</h4>
@@ -463,10 +474,11 @@ function connectionsPane() {
   if (c) {
     form = `<h4>${esc(c.name || tr('newConnection'))}</h4>
       ${row(tr('f_name'), `<input data-c="name" value="${esc(c.name)}" maxlength="80">`)}
-      ${row(tr('f_kind'), `<select data-c="kind">${opt('local', tr('kind_local'), c.kind)}</select>`)}
-      ${row(tr('f_baseUrl'), `<input data-c="baseUrl" value="${esc(c.baseUrl)}" placeholder="http://127.0.0.1:8080" spellcheck="false">`)}
+      ${row(tr('f_kind'), `<select data-c="kind">${opt('local', tr('kind_local'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
+      ${c.kind === 'claude' ? row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="claude" spellcheck="false">`) : `
+      ${row(tr('f_baseUrl'), `<input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="http://127.0.0.1:8080" spellcheck="false">`)}
       ${row(tr('f_checkLoaded'), `<span><input type="checkbox" data-c="checkLoaded" ${c.checkLoaded !== false ? 'checked' : ''}></span>`)}
-      ${row(tr('f_jsonSchema'), `<span><input type="checkbox" data-c="jsonSchema" ${c.jsonSchema !== false ? 'checked' : ''}></span>`)}
+      ${row(tr('f_jsonSchema'), `<span><input type="checkbox" data-c="jsonSchema" ${c.jsonSchema !== false ? 'checked' : ''}></span>`)}`}
       ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }
@@ -503,6 +515,26 @@ function setRegister(name, lang, text) {
   sd.note = '';
 }
 
+/** The skills: the app's and your own, each opened read-only with its files. */
+function skillsPane() {
+  const sel = sd.sel.skill || sd.skills[0]?.name;
+  const rows = `<div class="mlist">${sd.skills.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>`;
+  const k = sd.skills.find((x) => x.name === sel);
+  const files = sd.skillFiles?.[sel];
+  if (k && !files) loadSkill(sel);
+  const detail = k ? `<h4>${esc(k.title)}</h4>
+    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd><dt>${esc(tr('sk_version'))}</dt><dd>${esc(k.version)}</dd><dt>${esc(tr('sk_source'))}</dt><dd>${esc(tr(`sk_src_${k.source}`))}</dd></dl>
+    ${files ? [['skill.md', files.system], ...Object.entries(files.prompts).map(([l, t]) => [`${l}.md`, t])].map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('') : ''}` : '';
+  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${rows}${detail}`;
+}
+
+async function loadSkill(name) {
+  (sd.skillFiles ||= {})[name] = null;
+  const r = await api(`/api/skills/${encodeURIComponent(name)}`);
+  if (r.ok) sd.skillFiles[name] = r.data.skill;
+  if (route().view === 'settings') renderSettings(route().pane);
+}
+
 /** The model that reads a PDF's contents page at registration, or none (headings only). */
 function tocPane() {
   const st = sd.settings;
@@ -531,7 +563,7 @@ function renderSettings(pane) {
   $('#hdrMid').innerHTML = '';
   $('#hdrTools').innerHTML = '';
   if (!PANES.some(([id]) => id === pane)) pane = 'methods';
-  if (SAVED_PANES.includes(pane) && !sd) { $('#main').innerHTML = ''; loadSettings().then(() => renderSettings(pane)); return; }
+  if ((SAVED_PANES.includes(pane) || READ_PANES.includes(pane)) && !sd) { $('#main').innerHTML = ''; loadSettings().then(() => renderSettings(pane)); return; }
   const cur = window.docketTheme.current();
   const cards = [['', 'tSystem', [PREVIEW.light, PREVIEW.dark]], ['light', 'tLight', [PREVIEW.light]], ['dark', 'tDark', [PREVIEW.dark]], ['green', 'tGreen', [PREVIEW.green]], ['g6', 'tPixel', [PREVIEW.g6]]]
     .map(([id, label, parts]) => `<button type="button" class="theme-card${cur === id ? ' on' : ''}" role="radio" aria-checked="${cur === id}" data-theme-pick="${id}">
@@ -545,6 +577,7 @@ function renderSettings(pane) {
     : pane === 'connections' ? connectionsPane()
     : pane === 'registers' ? registersPane()
     : pane === 'tocReader' ? tocPane()
+    : pane === 'skills' ? skillsPane()
       : pane === 'memory' ? memoryPaneHtml()
         : pane === 'theme'
           ? `<h3>${esc(tr('theme'))}</h3><p class="help">${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`
@@ -585,11 +618,12 @@ function settingsInput(el, redraw) {
     const f = el.dataset.m;
     if (f === 'timeoutMin') m.timeoutSec = Math.max(1, val) * 60;
     else m[f] = val;
+    if (f === 'connection') { m.model = ''; m.effort = st.connections.find((c) => c.id === val)?.kind === 'claude' ? '' : 'off'; }
     if (f === 'model') { const info = sd.models[m.connection]?.find((x) => x.id === val); if (info?.context) m.contextTokens = info.context; }
   } else if (el.dataset.c) {
     const c = st.connections.find((x) => x.id === sd.sel.connection);
     c[el.dataset.c] = val;
-    if (el.dataset.c === 'baseUrl') { delete sd.models[c.id]; delete sd.checks[c.id]; }
+    if (['baseUrl', 'bin', 'kind'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
   } else if (el.dataset.toc) {
     st.tocReader[el.dataset.toc] = val;
     if (el.dataset.toc === 'connection') st.tocReader.model = '';
@@ -665,6 +699,7 @@ document.addEventListener('click', async (e) => {
   if (d.regReset) { const [name, l] = d.regReset.split('|'); setRegister(name, l, undefined); return renderSettings('registers'); }
   if (d.regAdd) { const l = $(`[data-reg-add-lang="${d.regAdd}"]`).value; setRegister(d.regAdd, l, ''); (sd.settings.registers[d.regAdd] ||= {})[l] = ''; return renderSettings('registers'); }
   if (d.selMethod) { sd.sel.method = d.selMethod; return renderSettings('methods'); }
+  if (d.selSkill) { sd.sel.skill = d.selSkill; return renderSettings('skills'); }
   if (d.selConnection) { sd.sel.connection = d.selConnection; return renderSettings('connections'); }
   if (sd && ['addMethod', 'delMethod', 'addConnection', 'delConnection', 'checkConn', 'saveSettings'].includes(d.act)) return settingsAction(d.act);
   if (d.method) { ui.method = d.method; ui.startError = ''; return renderBook(); }

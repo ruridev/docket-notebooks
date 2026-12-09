@@ -36,7 +36,11 @@ test('a part too long for one call is read in pieces that cover its text once, t
   const joined = pieces.map((p) => textBetween(d.pages, p.range.start, p.range.end)).join('\n');
   assert.equal(joined, textBetween(d.pages, { page: 0, line: 0 }, { page: pages.length, line: 0 }));
   for (const p of pieces) assert.ok(estimateTokens(textBetween(d.pages, p.range.start, p.range.end)) <= 1500 * 0.8 + 400);
-  assert.deepEqual(byId(plan).get(plan.final.n1).deps, pieces.map((p) => p.id));
+  // Every piece feeds the part's summary, at most four to a call (more are joined in groups first).
+  const u = byId(plan);
+  const leaves = (id) => (u.get(id).kind === 'chunk' ? [id] : u.get(id).deps.flatMap(leaves));
+  assert.deepEqual(leaves(plan.final.n1), pieces.map((p) => p.id));
+  for (const x of plan.units) assert.ok(x.deps.length <= 4);
 });
 
 test('skipped parts and parts without text get no units', () => {
@@ -85,4 +89,12 @@ test('the plan always ends, even when only one summary fits in a call next to a 
     assert.ok(u.get(plan.bookUnit));
     assert.ok(plan.units.length < 40);
   }
+});
+
+test('no call joins more than four summaries, even when the context could take more', () => {
+  const pages = Array.from({ length: 10 }, (_, i) => [words(40, i)]);
+  const d = doc(pages, pages.map((_, i) => ({ title: `Ch ${i + 1}`, page: i, children: [] })));
+  const plan = planFor(d, 50_000, 300);
+  for (const x of plan.units) assert.ok(x.deps.length <= 4, `${x.id} joins ${x.deps.length}`);
+  assert.ok(plan.units.some((x) => x.group));
 });

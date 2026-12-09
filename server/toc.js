@@ -17,7 +17,12 @@ const SKIP_WORDS = [
   '目次', '索引', '参考文献', '謝辞', '著者紹介', '奥付',
 ];
 const norm = (s) => s.toLowerCase().replace(/^[\s\d.ivxlc]+[.:)\s]\s*/i, '').replace(/[\s:.]+$/g, '').replace(/\s+/g, ' ').trim();
-export const isSkipTitle = (title) => SKIP_WORDS.includes(norm(String(title || '')));
+// The whole title, or its last part after a colon, a dash or a bar ("Chapter 7 Summary : Bibliography").
+export const isSkipTitle = (title) => {
+  const t = String(title || '');
+  const last = t.split(/\s*[:|—–]\s*|\s+-\s+/).filter((x) => x.trim()).pop() || '';
+  return SKIP_WORDS.includes(norm(t)) || SKIP_WORDS.includes(norm(last));
+};
 
 const before = (a, b) => a.page < b.page || (a.page === b.page && a.line < b.line);
 

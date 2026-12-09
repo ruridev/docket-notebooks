@@ -59,7 +59,7 @@ test('every unit runs once, inputs before the parts made from them, and the book
   assert.match(seen[0], /<source>\nOne\n/);
   assert.match(seen[2], /Summary of One:\n<source>/);
   const r = app.work.result(app.id, units(app)[0].id);
-  assert.deepEqual([r.method, r.connection, r.skill, r.skillVersion, r.language, r.rev], ['Test', 'test', 'study-notes', 5, 'en', 1]);
+  assert.deepEqual([r.method, r.connection, r.skill, r.skillVersion, r.language, r.rev], ['Test', 'test', 'study-notes', 4, 'en', 1]);
   assert.equal(app.work.attempts(app.id, units(app)[0].id)[0].ok, true);
   assert.deepEqual(app.runs.nodeStates(app.books.get(app.id)), { n1: 'done', n2: 'done', book: 'done' });
 });
@@ -334,7 +334,8 @@ test('a part summary also gives its title in the output language, shown in the c
   } };
   const app = await setup({ provider });
   await runAll(app);
-  assert.deepEqual(asks.map((a) => a.titled), [true, true, false]);
+  assert.deepEqual(asks.map((a) => a.titled), [true, true, true]);
+  assert.match(asks[2].user, /the title of this book/);
   assert.match(asks[0].user, /Also give title: the title of this part, "One", in English/);
   assert.deepEqual(app.runs.details(app.books.get(app.id)).titles, { n1: 'Uno', n2: 'Dos' });
   assert.equal(app.runs.node(app.id, 'n1').body.result.title, 'Uno');
@@ -350,4 +351,61 @@ test('notes written with register text changed since are old, and so are their p
   assert.equal(app.runs.nodeStates(book).n1, 'old');
   assert.equal(app.runs.oldUnits(book, app.work.plan(app.id)).length, 2);
   assert.equal(app.runs.node(app.id, 'n1').body.old, true);
+});
+
+test('a level file with a newer version marks only the notes that level wrote as old', async () => {
+  const app = await setup();
+  await runAll(app);
+  await app.processor.step();
+  const book = app.books.get(app.id);
+  const units = app.work.plan(app.id).units;
+  assert.deepEqual(units.map((u) => [u.kind, u.levelVersion]), [['section', 1], ['section', 1], ['book', 2]]);
+  assert.equal(app.work.result(app.id, units[2].id).levelVersion, 2);
+  // The book summary was written with book.md version 1: only it is old.
+  units[2].levelVersion = 1;
+  assert.deepEqual(app.runs.nodeStates(book), { n1: 'done', n2: 'done', book: 'old' });
+  assert.deepEqual(app.runs.oldUnits(book, app.work.plan(app.id)).map((u) => u.kind), ['book']);
+});
+
+test('a part that waits on a failed part says which one', async () => {
+  const provider = { ...createFake(), async call(c) {
+    if (/Part: Two/.test(c.user)) throw new ProviderError('permanent', 'refused');
+    return createFake().call(c);
+  } };
+  const app = await setup({ provider });
+  await runAll(app);
+  const plan = app.work.plan(app.id);
+  assert.deepEqual(plan.units.map((u) => u.status), ['done', 'failed', 'pending']);
+  assert.deepEqual(app.runs.details(app.books.get(app.id)).blockedBy, { book: ['n2'] });
+});
+
+test('a group is asked for a short joint summary, and joining units get more room to answer', async () => {
+  const seen = [];
+  const fake = createFake();
+  const provider = { ...fake, async call(c) { seen.push({ user: c.user, maxTokens: c.maxTokens }); return fake.call(c); } };
+  const pages = { pages: Array.from({ length: 6 }, (_, i) => ({ lines: [`Ch ${i + 1}`, words(40, i)] })), outline: Array.from({ length: 6 }, (_, i) => ({ title: `Ch ${i + 1}`, page: i })) };
+  const app = await setup({ provider, pages });
+  await runAll(app);
+  const plan = app.work.plan(app.id);
+  const group = plan.units.findIndex((u) => u.group);
+  assert.ok(group >= 0);
+  assert.match(seen[group].user, /intermediate step/);
+  assert.doesNotMatch(seen[0].user, /intermediate step/);
+  assert.equal(seen[0].maxTokens, 1024);
+  assert.equal(seen.at(-1).maxTokens, 2048);
+});
+
+test('the book summary also gives the book title in the summary language, shown next to the original', async () => {
+  const fake = createFake();
+  const seen = [];
+  const provider = { ...fake, async call(c) {
+    seen.push(c);
+    const a = await fake.call(c);
+    return c.schema.properties.title && /title of this book/.test(c.user) ? { ...a, json: { ...a.json, title: 'Local Book' } } : a;
+  } };
+  const app = await setup({ provider });
+  await runAll(app);
+  const book = app.books.get(app.id);
+  assert.match(seen.at(-1).user, new RegExp(`title of this book, ${JSON.stringify(book.title)}`));
+  assert.equal(app.runs.describe(book).localTitle, 'Local Book');
 });

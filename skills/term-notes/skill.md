@@ -1,7 +1,11 @@
 ---
 name: term-notes
 title: Study notes with terms explained
-version: 2
+version: 1
+section-version: 1
+chunk-version: 1
+combine-version: 2
+book-version: 2
 description: Detailed notes for a field that is new to you, with every term and idea the text assumes explained.
 output: notes
 register: notes

@@ -1,7 +1,11 @@
 ---
 name: study-notes
 title: Study notes
-version: 5
+version: 4
+section-version: 1
+chunk-version: 1
+combine-version: 2
+book-version: 2
 description: Detailed notes that save you reading the original, with the reasons, examples and limits kept.
 output: notes
 register: notes

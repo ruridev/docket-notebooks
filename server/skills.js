@@ -1,6 +1,8 @@
 // Summary skills: how to write the notes, as files. A skill is a folder with
 //   skill.md     front matter (name, title, version, description, output, ...) and the instructions
-//                every level shares
+//                every level shares. version is the version of those shared instructions; each level
+//                file has its own (section-version, chunk-version, combine-version, book-version; 1
+//                when left out), so changing one level marks only the notes that level wrote as old.
 //   section.md   one part of the book, from its text
 //   chunk.md     one piece of a part too long to read at once, from its text (notes for later)
 //   combine.md   one part, from the notes of its pieces or the summaries of its sub-parts
@@ -42,8 +44,14 @@ function load(dir, source, registers) {
     try { prompts[level] = fs.readFileSync(path.join(dir, `${level}.md`), 'utf8').trim(); } catch { return null; }
   }
   const maxOut = Number(meta.maxOutputTokens);
+  const levelVersions = {};
+  for (const level of LEVELS) {
+    const v = Number(meta[`${level}-version`] ?? 1);
+    if (!Number.isInteger(v) || v < 1) return null;
+    levelVersions[level] = v;
+  }
   return {
-    name, version, source,
+    name, version, levelVersions, source,
     title: meta.title || name,
     description: meta.description || '',
     output: meta.output || 'notes',

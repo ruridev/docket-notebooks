@@ -9,6 +9,8 @@ import { estimateTokens } from './tokens.js';
 import { textBetween } from './toc.js';
 
 export const CHUNK_SHARE = 0.8; // a piece fills this much of the input budget
+// At most this many summaries are joined in one call: more makes an answer that runs past its limit.
+export const MAX_JOIN = 4;
 const MIN_TOKENS = 20; // a part with less text than this has nothing to summarize
 const MARGIN = 0.05;
 
@@ -51,7 +53,7 @@ export function buildPlan(book, pages, { budget, answerTokens }) {
   };
   // Joins summaries in groups of at least two until no more than `fit` are left. Each pass leaves fewer,
   // so it always ends; with summaries longer than half a call a group may run over the estimate.
-  const perGroup = Math.max(2, Math.floor(budget / answerTokens));
+  const perGroup = Math.min(MAX_JOIN, Math.max(2, Math.floor(budget / answerTokens)));
   const reduce = (node, list, fit) => {
     while (list.length > Math.max(1, fit)) {
       const next = [];
@@ -73,7 +75,7 @@ export function buildPlan(book, pages, { budget, answerTokens }) {
       own = null;
       fit = perGroup;
     }
-    return add({ kind: 'combine', node, deps: reduce(node, inputs, fit), ...(own && { own }) });
+    return add({ kind: 'combine', node, deps: reduce(node, inputs, Math.min(fit, MAX_JOIN)), ...(own && { own }) });
   };
 
   const visit = (node) => {

@@ -9,10 +9,11 @@
 //   permanent  will not work however often it is tried
 import { createFake } from './fake.js';
 import { createLocal } from './local.js';
+import { createClaude } from './claude.js';
 
 export { ProviderError } from './error.js';
 
-const MAKERS = { fake: createFake, local: createLocal };
+const MAKERS = { fake: createFake, local: createLocal, claude: createClaude };
 
 /** The provider for a summary method (its connection, model and effort), or null for an unknown kind. */
 export function makeProvider(method) {

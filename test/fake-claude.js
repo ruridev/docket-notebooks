@@ -1,0 +1,30 @@
+// A stand-in for the claude CLI in the tests: answers like `claude -p --output-format json`.
+// FAKE_CLAUDE picks how: ok (default), login (not signed in), slow (waits), plain (no structured output).
+// FAKE_CLAUDE_LOG, when set, gets the arguments, the system prompt file and stdin as one JSON line.
+import fs from 'node:fs';
+
+const args = process.argv.slice(2);
+if (args[0] === '--version') { process.stdout.write('9.9.9 (Claude Code)\n'); process.exit(0); }
+const mode = process.env.FAKE_CLAUDE || 'ok';
+const chunks = [];
+process.stdin.on('data', (c) => chunks.push(c));
+process.stdin.on('end', async () => {
+  const stdin = Buffer.concat(chunks).toString('utf8');
+  const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
+  const systemFile = at('--system-prompt-file');
+  if (process.env.FAKE_CLAUDE_LOG) {
+    fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args, system: systemFile ? fs.readFileSync(systemFile, 'utf8') : null, stdin, cwd: process.cwd() }) + '\n');
+  }
+  if (mode === 'slow') await new Promise((r) => setTimeout(r, 3000));
+  if (mode === 'login') {
+    process.stdout.write(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }));
+    process.exit(1);
+  }
+  const schema = JSON.parse(at('--json-schema') || '{}');
+  const answer = schema.properties?.entries ? { entries: [{ title: 'Chapter One', level: 1 }] }
+    : { ...(schema.properties?.title && { title: 'Translated' }), lead: ['From claude.'], sections: [], terms: [], closing: '', points: [], body: 'From claude.' };
+  process.stdout.write(JSON.stringify({
+    is_error: false, result: '', ...(mode !== 'plain' && { structured_output: answer }),
+    usage: { input_tokens: 100, output_tokens: 20 }, modelUsage: { [at('--model') || 'claude-default']: {} },
+  }));
+});

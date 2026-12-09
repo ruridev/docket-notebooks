@@ -30,6 +30,7 @@ button:disabled { cursor: default; opacity: .6; }
 .logo { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .hdr-mid { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .hdr-tools { display: flex; align-items: center; gap: 8px; }
+.orig { font-weight: 400; color: var(--muted); }
 .cur-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The user menu, as in docket-gits */
 .user-menu { position: relative; }
@@ -96,6 +97,10 @@ button:disabled { cursor: default; opacity: .6; }
 .article h1 { font-size: 24px; line-height: 1.35; margin: 0 0 12px; }
 .state-line { font-size: 15px; color: var(--muted); margin: 0 0 16px; }
 .state-line.err { color: var(--danger); }
+.blocked { margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; font-size: 13px; color: var(--danger); }
+.blocked p { margin: 0 0 4px; }
+.blocked ul { margin: 0; padding-left: 18px; }
+.blocked .linkbtn { font-size: 13px; }
 .old-line { font-size: 13px; color: var(--warn); margin: 0 0 16px; }
 .dot.old { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); border-color: var(--ok); }
 /* the summary: the main thing on the page */
@@ -124,6 +129,9 @@ dl.about dd { margin: 0; }
 .att pre { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: 12px/1.5 var(--mono); }
 .field textarea, .reg-cell textarea { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .form-row.top { align-items: start; }
+.sk-file { width: 100%; }
+.sk-file summary { cursor: pointer; font-size: 13px; padding: 4px 0; }
+.sk-file pre { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: 12px/1.5 var(--mono); margin: 4px 0 8px; }
 .reg-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .radio b { display: block; font-weight: 600; }
 .radio .desc { display: block; font-size: 12px; color: var(--muted); }

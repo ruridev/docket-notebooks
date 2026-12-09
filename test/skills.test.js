@@ -78,3 +78,24 @@ test('register texts changed on the settings page win over the files, language b
   assert.equal(reg.ja, skills.fileRegisters().notes.ja);
   assert.notEqual(skills.fileRegisters().notes.ko, 'My Korean rule');
 });
+
+test('level versions are read from the front matter, 1 when left out', () => {
+  const s = bundled.find((k) => k.name === 'study-notes');
+  assert.deepEqual(s.levelVersions, { section: 1, chunk: 1, combine: 2, book: 2 });
+  assert.deepEqual(bundled.find((k) => k.name === 'overview').levelVersions, { section: 1, chunk: 1, combine: 1, book: 1 });
+});
+
+test('titles and quotations kept in the book\u2019s language do not count against the output language', async () => {
+  const { inLanguage } = await import('../server/prompt.js');
+  const notes = (text) => ({ lead: [text], sections: [], terms: [], closing: '' });
+  assert.equal(inLanguage('notes', notes('\uc774 \ubd80\ubd84\uc740 \u300eWorking Backwards: Insights, Stories and Secrets from Inside Amazon\u300f\uacfc \u300ePrinciples\u300f\ub97c \ucc38\uace0\ud568.'), 'ko'), true);
+  assert.equal(inLanguage('notes', notes('This part lists the books the author read.'), 'ko'), false);
+});
+
+test('titles in single quotes and asides in parentheses do not count either', async () => {
+  const { inLanguage } = await import('../server/prompt.js');
+  const notes = (text) => ({ lead: [text], sections: [], terms: [], closing: '' });
+  const ko = '\uc774 \ubd80\ubd84\uc740 \ub808\uc774 \ub2ec\ub9ac\uc624\uc758 ';
+  assert.equal(inLanguage('notes', notes(ko + "'Principles: Life and Work' (2017, Simon & Schuster)" + '\uc744 \ucc38\uace0\ud568.'), 'ko'), true);
+  assert.equal(inLanguage('notes', notes("This part lists the books (27 of them) the author read, such as 'Principles'."), 'ko'), false);
+});

@@ -46,6 +46,9 @@ test('contents, index and bibliography are not summarized, and neither are their
   assert.equal(nodes[2].children[0].skip, true);
   for (const t of ['Bibliography', '12. References', '찾아보기', '参考文献', 'Acknowledgments']) assert.ok(isSkipTitle(t), t);
   for (const t of ['Indexing the web', 'Contents of the soul', 'Introduction']) assert.ok(!isSkipTitle(t), t);
+  // The last part of a numbered title counts too.
+  for (const t of ['Chapter 7 Summary : Bibliography', 'Part 9 — About the Author', 'Appendix - Index']) assert.ok(isSkipTitle(t), t);
+  for (const t of ['Chapter 6 Summary : Conclusion—You', 'Notes on Leadership: Hiring']) assert.ok(!isSkipTitle(t), t);
 });
 
 test('an outline item that points before the one above it starts where that one starts', () => {

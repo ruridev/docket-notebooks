@@ -63,3 +63,19 @@ test('register changes are checked: names, languages, empty texts dropped', () =
   assert.equal(checkSettings({ registers: { 'Bad Name': { ko: 'x' } } }).error, 'register');
   assert.equal(checkSettings({ registers: { notes: { korean: 'x' } } }).error, 'register_language');
 });
+
+test('a skill can be read from the settings page, and only a skill by its name', async () => {
+  const { skill } = (await s.call('/api/skills/study-notes')).data;
+  assert.equal(skill.source, 'app');
+  assert.match(skill.system, /\{\{register\}\}/);
+  assert.deepEqual(Object.keys(skill.prompts), ['section', 'chunk', 'combine', 'book']);
+  assert.equal((await s.call('/api/skills/nope')).status, 404);
+  assert.equal((await s.call('/api/skills/..%2Fsettings')).status, 404);
+});
+
+test('a Claude Code connection is kept with its command', () => {
+  const r = checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'Claude' }], methods: [{ id: 'm2', name: 'Detailed', connection: 'c2', model: 'opus', effort: 'high', skill: 'study-notes' }] }, { skillNames: ['study-notes'] }).settings;
+  assert.deepEqual(r.connections[0], { id: 'c2', kind: 'claude', name: 'Claude', bin: 'claude' });
+  assert.equal(r.methods[0].effort, 'high');
+  assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C' }], methods: [{ id: 'm', name: 'M', connection: 'c2', effort: 'on', skill: 'study-notes' }] }, { skillNames: ['study-notes'] }).settings.methods[0].effort, '');
+});
