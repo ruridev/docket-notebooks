@@ -1,40 +1,61 @@
-// Hermes Agent on this PC (hermes chat). Local models are reached through Hermes: it decides the model
-// and the server from its own settings, which this app never reads. Each call runs one quiet, one-shot
-// turn with only Hermes' skills tools, in an empty folder of its own, with the prompt on stdin.
+// Hermes Agent on this PC (hermes chat), one way to reach a local model. Each call runs one quiet, one-shot
+// turn in a fresh run folder (agent-run.js): a new Hermes home with only the skill it needs, read-only, and
+// none of the user's Hermes settings, so the app tells it the model server and the model: the connection's and
+// the method's, or where those are left empty, the defaults in the user's Hermes config.yaml (hermesDefaults:
+// only model.base_url and model.default are read, nothing is written; .env and auth.json are never opened). Hermes needs its
+// skills tools to follow a skill; whatever they do lands in the throwaway copy, never in a skill of the user's.
 //   - Every call keeps a record: one JSONL file per run in the records folder (by default
-//     <Hermes home>/runs/docket-notebooks), a first line with the prompt and then Hermes' own events
+//     <Hermes home>/runs/docket-notebooks), the docket apps' common first line (with the prompt) and then Hermes' own events
 //     (--format stream-json), written as they come. The app never removes them.
-//   - A skill that lives in Hermes is called as a slash command (/name, then the level's prompt), so
-//     Hermes follows its own copy and records the use. Any other skill's instructions go first in the prompt.
+//   - A summary calls its skill as a slash command (/name, then the level's prompt), so Hermes follows the
+//     skill and the record shows which one it was.
 //   - Hermes can't hold the answer to a schema, so the schema is asked for in the prompt and the JSON
 //     object is taken out of the final answer; the app checks its shape as it does for every provider.
-//   - Errors: the CLI is missing or the record can't be written -> infra (wait); a timeout, an answer
-//     without JSON -> transient.
+//   - Errors: the CLI is missing, no model server is set, or the record can't be written -> infra (wait);
+//     a timeout, an answer without JSON -> transient.
 //   - It runs a model on this PC, so the memory check applies.
-import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { ProviderError } from './error.js';
 import { agentHomes } from '../paths.js';
+import { askFor, command, runHeader, fenced, isServerUrl, jsonIn, listModels, makeRun, recordsDir, runRecorded, versionCheck } from './agent-run.js';
 
+export { jsonIn };
 export const HERMES_EFFORTS = ['', 'none', 'low', 'medium', 'high'];
-const CHECK_TTL = 60_000;
 // Enough for the skill to be read; the summary itself needs no tools.
 const MAX_TURNS = 4;
 
-const command = (bin, args) => (bin.endsWith('.js') ? [process.execPath, [bin, ...args]] : [bin, args]);
-
 /** The records folder: the one in the settings, or <Hermes home>/runs/docket-notebooks. A leading ~ is the home folder. */
-export function hermesRunsDir(runsDir = '', env = process.env) {
-  const set = String(runsDir || '').trim();
-  if (!set) return path.join(agentHomes(env).hermes, 'runs', 'docket-notebooks');
-  return path.resolve(/^~(?=$|[\\/])/.test(set) ? path.join(os.homedir(), set.slice(1)) : set);
-}
+export const hermesRunsDir = (runsDir = '', env = process.env) => recordsDir(runsDir, path.join(agentHomes(env).hermes, 'runs', 'docket-notebooks'));
 
-/** A new record's file name: when it started, then a few random characters. */
-const recordName = (now = new Date()) => `${now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${crypto.randomBytes(3).toString('hex')}.jsonl`;
+const unquote = (v) => v.trim().replace(/\s+#.*$/, '').replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
+
+/**
+ * The model server and model the user's Hermes uses by default, from <Hermes home>/config.yaml: the model
+ * section's base_url and default (or a model: <name> line). { baseUrl, model, file }; empty strings where not found.
+ * Only those lines are looked at; nothing else in the file is kept.
+ */
+export function hermesDefaults(env = process.env) {
+  const file = path.join(agentHomes(env).hermes, 'config.yaml');
+  const out = { baseUrl: '', model: '', file };
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return out; }
+  let inModel = false;
+  for (const line of text.split(/\r?\n/)) {
+    const top = /^([\w-]+):\s*(.*)$/.exec(line);
+    if (top) {
+      inModel = top[1] === 'model';
+      if (inModel && top[2] && !top[2].startsWith('#')) out.model = unquote(top[2]);
+      continue;
+    }
+    const sub = inModel && /^\s+(base_url|default):\s*(.+)$/.exec(line);
+    if (!sub) continue;
+    const v = unquote(sub[2]);
+    if (sub[1] === 'base_url' && isServerUrl(v)) out.baseUrl = v;
+    if (sub[1] === 'default' && /^[\w.:/@+-]{1,200}$/.test(v)) out.model = v;
+  }
+  return out;
+}
 
 /** What Hermes' stream-json events say at the end: the 'result' event, or null. */
 export function resultIn(text) {
@@ -49,110 +70,61 @@ export function resultIn(text) {
   return result;
 }
 
-/** The first JSON object in a text: the whole text, a fenced block, or the span from the first { to the last }. */
-export function jsonIn(text) {
-  const t = String(text || '');
-  const tries = [t, /```(?:json)?\s*([\s\S]*?)```/.exec(t)?.[1], t.includes('{') ? t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1) : null];
-  for (const s of tries) {
-    if (!s) continue;
-    try {
-      const v = JSON.parse(s.trim());
-      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
-    } catch { /* next */ }
-  }
-  return null;
-}
-
-/** The prompt Hermes gets: the skill (as a slash command when Hermes has it), the request, and the answer's schema. */
+/** The prompt Hermes gets: the skill as a slash command, the request, and the answer's schema; with no skill, the instructions first. */
 export function queryOf({ system, user, schema, skill }) {
-  const ask = `Answer with one JSON object and nothing else. It must follow this JSON schema:\n${JSON.stringify(schema)}`;
-  return skill ? `/${skill} ${user}\n\n${ask}` : `${system}\n\n${user}\n\n${ask}`;
+  return skill ? `/${skill} ${askFor(user, schema)}` : `${system}\n\n${askFor(user, schema)}`;
 }
 
-/** connection: { bin = 'hermes', runsDir }; effort comes from the summary method. The model is Hermes'. */
-export function createHermes(connection, { effort = '' } = {}) {
+/** connection: { bin = 'hermes', baseUrl, runsDir }; model and effort come from the summary method. */
+export function createHermes(connection, { model: methodModel = '', effort = '' } = {}) {
   const bin = String(connection.bin || 'hermes');
+  // Read at each use, so a change in Hermes' settings counts at the next call.
+  const server = () => String(connection.baseUrl || '') || hermesDefaults().baseUrl;
+  let baseUrl = '';
+  let model = '';
   const runsDir = hermesRunsDir(connection.runsDir);
-  let checked = 0;
+  const cliCheck = versionCheck(bin, 'hermes');
 
   async function check() {
-    if (Date.now() - checked < CHECK_TTL) return;
-    await new Promise((resolve, reject) => {
-      const [cmd, args] = command(bin, ['--version']);
-      execFile(cmd, args, { timeout: 30_000, windowsHide: true }, (err) => {
-        if (err) return reject(new ProviderError('infra', 'cli_missing', err.code === 'ENOENT' ? 'hermes was not found' : String(err.message).slice(0, 300)));
-        resolve();
-      });
-    });
-    checked = Date.now();
+    baseUrl = server();
+    model = String(methodModel || '') || hermesDefaults().model;
+    if (!baseUrl) throw new ProviderError('infra', 'no_server', 'no model server is set for this connection or in Hermes\' settings');
+    await cliCheck();
   }
 
-  // Hermes picks the model; there is nothing to choose here.
   async function models() {
     await check();
-    return [];
+    return listModels(baseUrl);
   }
 
-  /** skill: { name, from } of the skill that writes a summary, or null; only a skill in Hermes is named to it. */
-  function call({ system, user, schema, skill = null, timeoutMs, signal }) {
-    const query = queryOf({ system, user, schema, skill: skill?.from === 'hermes' ? skill.name : null });
-    let record;
+  /** skill: { name, dir } of the skill that writes a summary, or null. */
+  async function call({ system, user, schema, skill = null, timeoutMs, signal }) {
+    await check();
+    if (!model) throw new ProviderError('infra', 'no_model', 'no model is set for this summary method');
+    const query = queryOf({ system, user, schema, skill: skill?.name || null });
+    let run;
     try {
-      fs.mkdirSync(runsDir, { recursive: true, mode: 0o700 });
-      const file = path.join(runsDir, recordName());
-      fs.writeFileSync(file, JSON.stringify({ type: 'query', text: query, timestamp: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 });
-      record = fs.createWriteStream(file, { flags: 'a' });
+      run = makeRun('hermes', skill, path.join('skills', 'docket-notebooks'));
     } catch (e) {
-      return Promise.reject(new ProviderError('infra', 'no_record', e.code || 'unwritable'));
+      throw new ProviderError('infra', 'work_dir', e.code || 'unwritable');
     }
-    record.on('error', () => {}); // a record that stops being written does not stop the summary
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-hermes-'));
     const args = ['chat', '--query-file', '-', '--quiet', '--format', 'stream-json', '--source', 'tool', '-t', 'skills', '--max-turns', String(MAX_TURNS),
+      '--ignore-user-config', '--ignore-rules', '--provider', 'custom', '--base-url', baseUrl, '-m', model,
       ...(HERMES_EFFORTS.includes(effort) && effort ? ['--reasoning', effort] : [])];
-    return new Promise((resolve, reject) => {
-      const out = [];
-      const err = [];
-      let done = false;
-      const finish = (fn, v) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        fn(v);
-      };
-      const removeCwd = () => fs.rmSync(cwd, { recursive: true, force: true });
-      const [cmd, cmdArgs] = command(bin, args);
-      const child = spawn(cmd, cmdArgs, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      const stop = (why) => { child.kill(); finish(reject, new ProviderError('transient', 'timeout', why)); };
-      const onAbort = () => stop('stopped');
-      const timer = setTimeout(() => stop(`no answer in ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
-      signal?.addEventListener('abort', onAbort, { once: true });
-      child.stdin.on('error', () => {});
-      child.stdin.end(query);
-      child.stdout.on('data', (c) => { out.push(c); record.write(c); });
-      child.stderr.on('data', (c) => err.push(c));
-      child.on('error', (e) => {
-        record.end();
-        if (child.pid === undefined) removeCwd();
-        finish(reject, new ProviderError('infra', 'cli_missing', e.code || e.message));
-      });
-      // The record is closed only when the process is gone, so a run stopped early keeps all it wrote.
-      child.on('close', (code) => {
-        record.end();
-        removeCwd();
-        const events = Buffer.concat(out).toString('utf8');
-        const result = resultIn(events);
-        const text = result?.text ?? '';
-        if (code !== 0 || !result || result.exit_code) {
-          const why = (result?.error || Buffer.concat(err).toString('utf8') || `exit ${code}`).slice(0, 300);
-          return finish(reject, Object.assign(new ProviderError('transient', 'server_error', why), { raw: text || events }));
-        }
-        const json = jsonIn(text);
-        if (!json) return finish(reject, Object.assign(new ProviderError('transient', 'bad_output'), { raw: text }));
-        const usage = { input: result.tokens?.input || null, output: result.tokens?.output || null };
-        finish(resolve, { json, raw: text, model: 'hermes', usage });
-      });
-    });
+    const [cmd0, args0] = command(bin, args);
+    const { cmd, args: argv } = fenced(cmd0, args0, run, baseUrl);
+    const env = { ...process.env, HERMES_HOME: run.home, ...(process.platform !== 'win32' && { HOME: run.home }) };
+    const { code, out, err } = await runRecorded({ cmd, args: argv, env, cwd: run.work, stdin: query, dir: runsDir,
+      header: runHeader({ agent: 'hermes', skill: skill?.name, model, prompt: query }), timeoutMs, signal, onEnd: run.remove });
+    const result = resultIn(out);
+    const text = result?.text ?? '';
+    if (code !== 0 || !result || result.exit_code) {
+      const why = (result?.error || err || `exit ${code}`).slice(0, 300);
+      throw Object.assign(new ProviderError('transient', 'server_error', why), { raw: text || out });
+    }
+    const json = jsonIn(text);
+    if (!json) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: text });
+    return { json, raw: text, model, usage: { input: result.tokens?.input || null, output: result.tokens?.output || null } };
   }
 
   return { kind: 'hermes', usesLocalMemory: true, check, models, countTokens: async () => null, call };

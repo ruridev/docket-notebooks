@@ -7,9 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, tmpDir, ROOT } from './helpers.js';
+import { modelServer } from './model-server.js';
 
-const conn = { id: 'c1', kind: 'hermes', name: 'Hermes' };
-const method = { id: 'm1', name: 'Study', connection: 'c1', model: '', skill: 'docket-notebooks-study-notes' };
+const conn = { id: 'c1', kind: 'hermes', name: 'Hermes', baseUrl: 'http://127.0.0.1:8080/v1' };
+const method = { id: 'm1', name: 'Study', connection: 'c1', model: 'local-model', skill: 'docket-notebooks-study-notes' };
 const FAKE_HERMES = path.join(ROOT, 'test', 'fake-hermes.js');
 
 test('settings are checked field by field', () => {
@@ -20,6 +21,13 @@ test('settings are checked field by field', () => {
   assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, skill: 'nope' }] }, { skillNames: ['docket-notebooks-study-notes'] }).error, 'method_skill');
   assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, connection: 'zz' }] }, { skillNames: ['docket-notebooks-study-notes'] }).error, 'method_connection');
   assert.equal(checkSettings({ connections: [{ ...conn, kind: 'cloud' }] }).error, 'connection');
+  // A model server is given as an http(s) address; OpenCode needs a model for each method.
+  assert.deepEqual(checkSettings({ connections: [{ ...conn, baseUrl: 'file:///etc/passwd' }] }), { error: 'base_url', at: 0 });
+  assert.equal(checkSettings({ connections: [{ ...conn, kind: 'opencode' }] }).settings.connections[0].baseUrl, conn.baseUrl);
+  assert.deepEqual(checkSettings({ connections: [{ ...conn, kind: 'opencode' }], methods: [{ ...method, model: '' }] }, { skillNames: ['docket-notebooks-study-notes'] }), { error: 'method_model', at: 0 });
+  // Hermes falls back on the model in its own settings.
+  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, model: '' }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings.methods[0].model, '');
+  assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', baseUrl: 'http://x' }] }).settings.connections[0].baseUrl, undefined);
   const odd = checkSettings({ connections: [conn], methods: [{ ...method, effort: 'max', contextTokens: -5, extra: 1 }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings.methods[0];
   assert.equal(odd.effort, '');
   assert.equal(odd.contextTokens, 32768);
@@ -41,15 +49,16 @@ test('a direct local connection is kept as it was until it is switched, and no n
   const old = { id: 'c9', kind: 'local', name: 'Local LLM', baseUrl: 'http://127.0.0.1:8080', checkLoaded: true, jsonSchema: true };
   assert.deepEqual(checkSettings({ connections: [old] }, { localIds: ['c9'] }).settings.connections[0], old);
   assert.equal(checkSettings({ connections: [old] }).error, 'connection');
-  assert.deepEqual(checkSettings({ connections: [{ ...old, kind: 'hermes' }] }, { localIds: ['c9'] }).settings.connections[0], { id: 'c9', kind: 'hermes', name: 'Local LLM', bin: 'hermes' });
+  assert.deepEqual(checkSettings({ connections: [{ ...old, kind: 'hermes' }] }, { localIds: ['c9'] }).settings.connections[0], { id: 'c9', kind: 'hermes', name: 'Local LLM', bin: 'hermes', baseUrl: 'http://127.0.0.1:8080' });
 });
 
 let s;
-before(async () => { s = await startServer(); });
-after(() => s.stop());
+let models;
+before(async () => { s = await startServer(); models = await modelServer(['local-model']); });
+after(() => { s.stop(); models.close(); });
 
 test('saved summary methods are offered for starting, and a connection can be checked', async () => {
-  const settings = { connections: [{ ...conn, bin: FAKE_HERMES }], methods: [method] };
+  const settings = { connections: [{ ...conn, bin: FAKE_HERMES, baseUrl: models.url }], methods: [method] };
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings } })).status, 200);
   const got = (await s.call('/api/settings')).data;
   assert.equal(got.settings.methods[0].name, 'Study');
@@ -60,7 +69,8 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.match(got.records.claude, /\/projects\/[^/]*-claude-cwd$/);
   assert.deepEqual((await s.call('/api/methods')).data.methods, [{ id: 'm1', name: 'Study', description: '' }]);
   const check = (await s.call('/api/connections/check', { method: 'POST', body: { connection: settings.connections[0] } })).data;
-  assert.deepEqual(check.models, []);
+  assert.deepEqual(check.models.map((m) => m.id), ['local-model']);
+  assert.ok(got.records.opencode.endsWith('no-opencode-data/runs/docket-notebooks'));
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, bin: path.join(tmpDir('none'), 'hermes') } } })).data.error, 'cli_missing');
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'local' }] } } })).status, 400);
 });

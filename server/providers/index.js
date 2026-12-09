@@ -11,13 +11,14 @@
 //   permanent  will not work however often it is tried
 import { createFake } from './fake.js';
 import { createHermes } from './hermes.js';
+import { createOpencode } from './opencode.js';
 import { createClaude } from './claude.js';
 
 export { ProviderError } from './error.js';
 
 // Connections of the old 'local' kind (a model server called directly) have no provider: local models
-// are reached through Hermes now, and the settings page asks for those connections to be switched.
-const MAKERS = { fake: createFake, hermes: createHermes, claude: createClaude };
+// are reached through Hermes Agent or OpenCode now, and the settings page asks for those connections to be switched.
+const MAKERS = { fake: createFake, hermes: createHermes, opencode: createOpencode, claude: createClaude };
 
 /** The provider for a summary method (its connection, model and effort), or null for an unknown kind. */
 export function makeProvider(method) {

@@ -54,8 +54,8 @@ When a skill changes in what a part was written with (its shared instructions, t
 ## Settings
 
 - **Summary methods**: name, use, connection, model, reasoning (none to high for Hermes Agent; low to max for Claude Code), skill, output language, and limits: context, longest answer and time per call.
-- **Connections**: Hermes Agent or Claude Code, each with its command, and where its run records go (a folder you can change for Hermes). See [setup](setup.md#run-records).
-- **Skills**: where skills are read from (the app, Claude Code or Hermes Agent), a button to put the app's skills there, and the skills you can pick, with their files to read. See [skills](skills.md#where-skills-are-read-from).
+- **Connections**: Claude Code, OpenCode or Hermes Agent, each with its command; for OpenCode and Hermes the model server's address; and where its run records go (a folder you can change for OpenCode and Hermes). See [setup](setup.md#run-records).
+- **Skills**: the skills you can pick, with their files to read and **Copy to customise**; where your own skills are read from (the app, Claude Code or Hermes Agent); whether the docket-notebooks plugin is installed in Claude Code; and buttons that install the app's skills into OpenCode and Hermes. See [skills](skills.md).
 - **Contents reading**: the connection and model that read contents pages, or none.
 - **Memory**: the limits checked before each call to a model on this PC.
 - **Language**, **Theme**, **Account**: as in the other docket apps.

@@ -9,6 +9,8 @@
 //   transient  tries + 1; tried again after RETRY_DELAYS (±20%); failed for good after MAX_TRIES
 //   permanent  failed at once
 // A failed unit waits for "try again"; the parts above it wait for it.
+// A book whose skill is not there (renamed, removed, in a folder not picked) waits, as for a missing command,
+// and goes on once the skill is back; other books go on meanwhile.
 import crypto from 'node:crypto';
 import { OUTPUTS } from './outputs.js';
 import { buildCall, inLanguage } from './prompt.js';
@@ -39,6 +41,18 @@ export class Processor {
     this.wakeUp = null;
     this.queue = Promise.resolve(); // steps run one after another, so calls can never overlap
     work.recover(books.list().map((b) => b.id));
+    this.requeueMissingSkill();
+  }
+
+  /** Units an earlier version failed for good because the skill was missing go back to waiting, tries reset. */
+  requeueMissingSkill() {
+    for (const { id } of this.books.list()) {
+      const plan = this.work.plan(id);
+      const units = plan?.units.filter((u) => u.status === 'failed' && u.fail === 'no_skill') || [];
+      if (!units.length) continue;
+      for (const u of units) { u.status = 'pending'; u.tries = 0; delete u.fail; delete u.retryAt; }
+      this.work.savePlan(id);
+    }
   }
 
   start() {
@@ -103,6 +117,10 @@ export class Processor {
       if (plan.units.every((u) => u.status === 'done' || u.status === 'canceled')) { this.finishBook(book, plan); continue; }
       const next = this.nextUnit(plan, now);
       if (!next.unit) { if (next.soonest) soonest = Math.min(soonest ?? Infinity, next.soonest); this.waits.delete(book.id); continue; }
+      if (!this.skills.get(book.method.skill)) {
+        this.waits.set(book.id, { kind: 'skill', skill: book.method.skill });
+        continue;
+      }
       const provider = this.providerFor(book.method);
       if (!provider) { this.fail(book, plan, next.unit, 'permanent', 'no_provider'); return { worked: true }; }
       const wait = await this.waitCheck(book, provider);
@@ -133,7 +151,8 @@ export class Processor {
   async run(book, plan, unit, provider) {
     const started = this.now();
     const skill = this.skills.get(book.method.skill);
-    if (!skill) return this.fail(book, plan, unit, 'permanent', 'no_skill');
+    // Gone since the step looked: the unit waits; the next step says why.
+    if (!skill) { unit.status = 'pending'; return; }
     try {
       await provider.check();
     } catch (e) {

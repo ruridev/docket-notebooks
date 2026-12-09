@@ -441,3 +441,28 @@ test('the provider is told which skill writes the notes and where it was read fr
   await runAll(await setup({ provider }));
   assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes@app:true']);
 });
+
+test('a book whose skill is not there waits, without failing, and goes on once the skill is back', async () => {
+  const app = await setup();
+  app.books.update(app.id, (b) => { b.method.skill = 'docket-notebooks-gone'; });
+  const r = await runAll(app);
+  assert.ok(!r.worked);
+  assert.ok(units(app).every((u) => u.status === 'pending' && !u.fail && u.tries === 0));
+  assert.deepEqual(app.processor.waits.get(app.id), { kind: 'skill', skill: 'docket-notebooks-gone' });
+  assert.equal(app.runs.state(app.books.get(app.id)), 'server_wait');
+  app.books.update(app.id, (b) => { b.method.skill = 'docket-notebooks-study-notes'; });
+  await runAll(app);
+  assert.ok(units(app).every((u) => u.status === 'done'));
+});
+
+test('at start, units an earlier version failed for good for a missing skill wait again, tries reset; other failures stay', async () => {
+  const app = await setup();
+  const plan = app.work.plan(app.id);
+  Object.assign(plan.units[0], { status: 'failed', fail: 'no_skill', tries: 2 });
+  Object.assign(plan.units[1], { status: 'failed', fail: 'timeout', tries: 3 });
+  app.work.savePlan(app.id);
+  const again = app.make();
+  const u = again.work.plan(app.id).units;
+  assert.deepEqual([u[0].status, u[0].fail, u[0].tries], ['pending', undefined, 0]);
+  assert.deepEqual([u[1].status, u[1].fail], ['failed', 'timeout']);
+});

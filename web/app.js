@@ -96,6 +96,7 @@ function treeHtml(nodes) {
 /** Why the book's next part has not started, in one sentence. */
 function waitText(w) {
   if (!w) return '';
+  if (w.kind === 'skill') return tr('w_skill', { name: w.skill });
   if (w.kind === 'server') return tr('w_server', { time: new Date(w.until).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) });
   if (w.kind === 'memory' && w.need != null) return tr('w_memory', { free: w.free, need: w.need });
   if (w.kind === 'memory') return tr('w_memory_pct', { used: w.used, max: w.max });
@@ -413,6 +414,9 @@ const SAVED_PANES = ['methods', 'connections', 'tocReader', 'memory'];
 const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
 // Reasoning levels each kind of connection takes ('' leaves it to the CLI).
 const EFFORTS = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'], hermes: ['', 'none', 'low', 'medium', 'high'] };
+// Connections that pick a model: Claude Code by its aliases, Hermes and OpenCode from their model server.
+const PICKS_MODEL = ['claude', 'hermes', 'opencode'];
+const AGENTS = ['hermes', 'opencode'];
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -453,7 +457,7 @@ function methodsPane() {
   if (m) {
     const models = sd.models[m.connection];
     const kind = st.connections.find((c) => c.id === m.connection)?.kind;
-    if (kind === 'claude' && models === undefined) loadModels(m.connection);
+    if (PICKS_MODEL.includes(kind) && models === undefined) loadModels(m.connection);
     const modelCtl = models?.length
       ? `<select data-m="model">${(models.some((x) => x.id === m.model) || !m.model ? '' : opt(m.model, m.model, m.model))}${opt('', '', m.model)}${models.map((x) => opt(x.id, x.id, m.model)).join('')}</select>`
       : `<input data-m="model" value="${esc(m.model)}" spellcheck="false">`;
@@ -461,7 +465,7 @@ function methodsPane() {
       ${row(tr('f_name'), `<input data-m="name" value="${esc(m.name)}" maxlength="80">`)}
       ${row(tr('f_desc'), `<input data-m="description" value="${esc(m.description)}" maxlength="200">`)}
       ${row(tr('f_connection'), `<select data-m="connection">${st.connections.map((c) => opt(c.id, c.name, m.connection)).join('')}</select>`)}
-      ${kind === 'claude' ? row(tr('f_model'), modelCtl) : ''}
+      ${PICKS_MODEL.includes(kind) ? row(tr('f_model'), modelCtl) : ''}
       ${EFFORTS[kind] ? row(tr('f_effort'), `<select data-m="effort">${EFFORTS[kind].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')}</select>`) : ''}
       ${row(tr('f_skill'), `<select data-m="skill">${sd.skills.map((k) => opt(k.name, k.title, m.skill)).join('')}</select>`)}
       ${row(tr('f_language'), `<select data-m="language">${OUT_LANGS.map((l) => opt(l, l === 'auto' ? tr('lang_auto') : LANG_NAMES[l], m.language)).join('')}</select>`)}
@@ -482,11 +486,12 @@ function connectionsPane() {
   if (c) {
     form = `<h4>${esc(c.name || tr('newConnection'))}</h4>
       ${row(tr('f_name'), `<input data-c="name" value="${esc(c.name)}" maxlength="80">`)}
-      ${row(tr('f_kind'), `<select data-c="kind">${c.kind === 'local' ? `<option value="local" selected disabled>${esc(tr('kind_local'))}</option>` : ''}${opt('hermes', tr('kind_hermes'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
+      ${row(tr('f_kind'), `<select data-c="kind">${c.kind === 'local' ? `<option value="local" selected disabled>${esc(tr('kind_local'))}</option>` : ''}${opt('claude', tr('kind_claude'), c.kind)}${opt('opencode', tr('kind_opencode'), c.kind)}${opt('hermes', tr('kind_hermes'), c.kind)}</select>`)}
       ${c.kind === 'local' ? row('', `<p class="note err">${esc(tr('conn_local_retired'))}</p>`) : `
       ${row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="${esc(c.kind)}" spellcheck="false">`)}
-      <div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${c.kind === 'hermes'
-        ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.hermes || '')}" spellcheck="false"><span class="help">${esc(tr('runs_hermes'))}</span>`
+      ${AGENTS.includes(c.kind) ? `<div class="form-row top"><label>${esc(tr('f_server'))}</label><span class="stack"><input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="${esc(c.kind === 'hermes' && sd.hermesDefaults?.baseUrl || 'http://127.0.0.1:8080/v1')}" spellcheck="false"><span class="help">${esc(tr('server_help'))}</span>${c.kind === 'hermes' && !c.baseUrl ? `<span class="help">${esc(sd.hermesDefaults?.baseUrl ? tr('server_from_hermes', { url: sd.hermesDefaults.baseUrl, model: sd.hermesDefaults.model || '-', file: sd.hermesDefaults.file }) : tr('server_none_hermes'))}</span>` : ''}</span></div>` : ''}
+      <div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${AGENTS.includes(c.kind)
+        ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.[c.kind] || '')}" spellcheck="false"><span class="help">${esc(tr('runs_agent'))}</span>`
         : `<span class="mono path">${esc(sd.records?.claude || '')}</span><span class="help">${esc(tr('runs_claude'))}</span>`}</span></div>
       ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}`}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
@@ -591,15 +596,15 @@ async function loadSkill(name) {
 function tocPane() {
   const st = sd.settings;
   const t = (st.tocReader ||= { connection: '', model: '' });
-  const claude = st.connections.find((c) => c.id === t.connection)?.kind === 'claude';
-  const models = claude ? sd.models[t.connection] : null;
-  if (claude && models === undefined) loadModels(t.connection);
+  const picks = PICKS_MODEL.includes(st.connections.find((c) => c.id === t.connection)?.kind);
+  const models = picks ? sd.models[t.connection] : null;
+  if (picks && models === undefined) loadModels(t.connection);
   const modelCtl = models?.length
     ? `<select data-toc="model">${opt('', '', t.model)}${models.map((x) => opt(x.id, x.id, t.model)).join('')}</select>`
     : `<input data-toc="model" value="${esc(t.model)}" spellcheck="false">`;
   return `<h3>${esc(tr('tocPane'))}</h3><p class="help">${esc(tr('toc_help'))}</p>
     ${row(tr('f_connection'), `<select data-toc="connection">${opt('', tr('toc_none'), t.connection)}${st.connections.map((c) => opt(c.id, c.name, t.connection)).join('')}</select>`)}
-    ${claude ? row(tr('f_model'), modelCtl) : ''}`;
+    ${picks ? row(tr('f_model'), modelCtl) : ''}`;
 }
 
 function memoryPaneHtml() {
@@ -675,7 +680,7 @@ function settingsInput(el, redraw) {
   } else if (el.dataset.c) {
     const c = st.connections.find((x) => x.id === sd.sel.connection);
     c[el.dataset.c] = val;
-    if (['bin', 'kind'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
+    if (['bin', 'kind', 'baseUrl'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
   } else if (el.dataset.toc) {
     st.tocReader[el.dataset.toc] = val;
     if (el.dataset.toc === 'connection') st.tocReader.model = '';

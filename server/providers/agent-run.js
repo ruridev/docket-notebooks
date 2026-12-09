@@ -1,0 +1,213 @@
+// What the agents that reach local models (Hermes Agent, OpenCode) share. Agents only read skills:
+//   - Every call runs in a fresh run folder of its own (a new home for the agent, an empty working folder),
+//     with a copy of the skill it needs in the agent's skills folder there, made read-only. The user's own
+//     skills and agent settings are never handed to the agent, so nothing it does changes them; the folder
+//     is removed when the call ends. With no settings of its own, the agent is told the model server.
+//   - On macOS and Linux the agent runs in jail.js's sandbox: it writes only its run folder, can't write the
+//     skill, can't read the user's keys or the app's data, and reaches only the model server's port on loopback.
+//     On Windows (no such sandbox) the run folder alone keeps the user's skills as they are.
+//   - Every call keeps a record: one JSONL file per run in the agent's records folder, written as it goes. The
+//     first line is the one every docket app writes (runHeader), so a reader needs to know only the agent; the
+//     lines after it are the agent's own events, as it printed them. The app never removes them.
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ProviderError } from './error.js';
+import { filesAs } from '../skills.js';
+import { agentHomes, DATA_DIR } from '../paths.js';
+import * as jail from '../jail.js';
+
+/** A .js file runs with node (the tests' stand-in, and it works the same on Windows). */
+export const command = (bin, args) => (bin.endsWith('.js') ? [process.execPath, [bin, ...args]] : [bin, args]);
+
+/** A records folder: the one in the settings (a leading ~ is the home folder), or the agent's default. */
+export function recordsDir(set, fallback) {
+  const s = String(set || '').trim();
+  if (!s) return fallback;
+  return path.resolve(/^~(?=$|[\\/])/.test(s) ? path.join(os.homedir(), s.slice(1)) : s);
+}
+
+/**
+ * The first line of a run record, the same in every docket app: { type: 'docket-run', v: 1, app, agent, skills,
+ * model, prompt, startedAt }, with anything only this app records in meta.
+ */
+export const runHeader = ({ agent, skill, model, prompt, meta, now = new Date() }) => ({
+  type: 'docket-run', v: 1, app: 'docket-notebooks', agent, skills: skill ? [skill] : [], model, prompt, startedAt: now.toISOString(),
+  ...(meta && { meta }),
+});
+
+/** A new record's file name: when it started, then a few random characters. */
+export const recordName = (now = new Date()) => `${now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${crypto.randomBytes(3).toString('hex')}.jsonl`;
+
+/** The model server's port when it is on this PC's loopback (what the sandbox may reach), else null. */
+export function loopbackPort(baseUrl) {
+  try {
+    const u = new URL(baseUrl);
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) return null;
+    return Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
+  } catch { return null; }
+}
+
+/** The models an OpenAI-compatible server lists at <baseUrl>/models (it loads nothing). */
+export async function listModels(baseUrl, timeoutMs = 10_000) {
+  let res;
+  try {
+    res = await fetch(`${String(baseUrl).replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(timeoutMs) });
+  } catch {
+    throw new ProviderError('infra', 'server_unreachable', 'the model server did not answer');
+  }
+  if (!res.ok) throw new ProviderError('infra', 'server_unreachable', `the model server answered ${res.status}`);
+  const body = await res.json().catch(() => null);
+  return (Array.isArray(body?.data) ? body.data : []).filter((m) => typeof m?.id === 'string').map((m) => ({ id: m.id, aliases: [], loaded: true, context: null }));
+}
+
+/** Whether a base URL is one the settings take: http(s) and nothing else. */
+export const isServerUrl = (v) => { try { return ['http:', 'https:'].includes(new URL(v).protocol); } catch { return false; } };
+
+/**
+ * A fresh run folder: { root, home, work, skillDir }, with the skill's files (named as the skill is named
+ * in the app) in <home>/<skillsPath>/<name>, read-only. remove() takes it all away.
+ */
+export function makeRun(kind, skill, skillsPath) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${kind}-`));
+  const home = path.join(root, 'home');
+  const work = path.join(root, 'work');
+  fs.mkdirSync(home, { mode: 0o700 });
+  fs.mkdirSync(work, { mode: 0o700 });
+  let skillDir = null;
+  if (skill) {
+    skillDir = path.join(home, skillsPath, skill.name);
+    fs.mkdirSync(skillDir, { recursive: true, mode: 0o700 });
+    for (const [f, text] of Object.entries(filesAs(skill.dir, skill.name))) fs.writeFileSync(path.join(skillDir, f), text, { mode: 0o444 });
+    if (process.platform !== 'win32') fs.chmodSync(skillDir, 0o555);
+  }
+  // Never throws: a folder something still holds is tried again a little later, and else left in the temp folder.
+  const remove = () => {
+    stopGateway(home);
+    if (skillDir && process.platform !== 'win32') { try { fs.chmodSync(skillDir, 0o755); } catch { /* gone */ } }
+    const rm = () => { try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); return true; } catch { return false; } };
+    if (!rm()) setTimeout(rm, 10_000).unref();
+  };
+  return { root, home, work, skillDir, remove };
+}
+
+/**
+ * Hermes starts its gateway in the background in a home that has none running, and the run's fresh home never
+ * has one. It is stopped when the run ends: only the one whose pid file says it belongs to this home.
+ */
+function stopGateway(home) {
+  let g;
+  try { g = JSON.parse(fs.readFileSync(path.join(home, 'gateway.pid'), 'utf8')); } catch { return; }
+  const same = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(b).toLowerCase();
+  if (!Number.isInteger(g?.pid) || g.pid <= 0 || !g.hermes_home || !same(g.hermes_home, home)) return;
+  try { process.kill(g.pid); } catch { /* already gone */ }
+}
+
+/** What the sandbox keeps the agent from reading: keys, the agents' own settings and records, the app's data. */
+function unreadable() {
+  const homes = agentHomes();
+  const h = os.homedir();
+  return [
+    path.join(h, '.ssh'), path.join(h, '.aws'), path.join(h, '.gnupg'), path.join(h, '.config', 'gh'), path.join(h, '.netrc'),
+    homes.claude, homes.opencode, homes.opencodeData,
+    // Hermes' install may live in its home, so only what is the user's: keys, settings, history and records.
+    ...['.env', 'auth.json', 'config.yaml', 'state.db', 'sessions', 'memories', 'runs', 'skills'].map((f) => path.join(homes.hermes, f)),
+    DATA_DIR,
+  ];
+}
+
+/**
+ * [cmd, args] for the agent: inside the sandbox where there is one and the model server is on loopback,
+ * else as it is. jailed tells which.
+ */
+export function fenced(cmd, args, run, baseUrl) {
+  const port = loopbackPort(baseUrl);
+  if (process.platform === 'win32' || port === null || !jail.available()) return { cmd, args, jailed: false };
+  const [c, a] = jail.wrap(cmd, args, { allowWrite: [run.root, os.tmpdir()], denyWrite: run.skillDir ? [run.skillDir] : [], denyRead: unreadable(), ports: [port] });
+  return { cmd: c, args: a, jailed: true };
+}
+
+/**
+ * Runs the agent once and keeps its record: header (runHeader's line) and then everything it prints, in a new
+ * file in dir. Resolves { code, out, err } when the process is gone; a timeout or a stop rejects (transient),
+ * a missing command or a record that can't be written rejects as infra.
+ */
+export function runRecorded({ cmd, args, env, cwd, stdin, dir, header, timeoutMs, signal, onEnd = () => {} }) {
+  let record;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, recordName());
+    fs.writeFileSync(file, JSON.stringify(header) + '\n', { flag: 'wx', mode: 0o600 });
+    record = fs.createWriteStream(file, { flags: 'a' });
+  } catch (e) {
+    onEnd();
+    return Promise.reject(new ProviderError('infra', 'no_record', e.code || 'unwritable'));
+  }
+  record.on('error', () => {}); // a record that stops being written does not stop the summary
+  return new Promise((resolve, reject) => {
+    const out = [];
+    const err = [];
+    let done = false;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      fn(v);
+    };
+    const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const stop = (why) => { child.kill(); finish(reject, new ProviderError('transient', 'timeout', why)); };
+    const onAbort = () => stop('stopped');
+    const timer = setTimeout(() => stop(`no answer in ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdin.on('error', () => {});
+    child.stdin.end(stdin);
+    child.stdout.on('data', (c) => { out.push(c); record.write(c); });
+    child.stderr.on('data', (c) => err.push(c));
+    child.on('error', (e) => {
+      record.end();
+      if (child.pid === undefined) onEnd();
+      finish(reject, new ProviderError('infra', 'cli_missing', e.code || e.message));
+    });
+    // The record is closed only when the process is gone, so a run stopped early keeps all it wrote.
+    child.on('close', (code) => {
+      record.end();
+      onEnd();
+      finish(resolve, { code, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8') });
+    });
+  });
+}
+
+/** The first JSON object in a text: the whole text, a fenced block, or the span from the first { to the last }. */
+export function jsonIn(text) {
+  const t = String(text || '');
+  const tries = [t, /```(?:json)?\s*([\s\S]*?)```/.exec(t)?.[1], t.includes('{') ? t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1) : null];
+  for (const s of tries) {
+    if (!s) continue;
+    try {
+      const v = JSON.parse(s.trim());
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+    } catch { /* next */ }
+  }
+  return null;
+}
+
+/** What the agent is asked for besides the skill: the request, and the answer's schema (neither agent holds to one). */
+export const askFor = (user, schema) => `${user}\n\nAnswer with one JSON object and nothing else. It must follow this JSON schema:\n${JSON.stringify(schema)}`;
+
+/** Checks that a command runs (--version), once a minute at most. */
+export function versionCheck(bin, name) {
+  let checked = 0;
+  return async function check() {
+    if (Date.now() - checked < 60_000) return;
+    await new Promise((resolve, reject) => {
+      const [cmd, args] = command(bin, ['--version']);
+      spawn(cmd, args, { stdio: 'ignore', windowsHide: true, timeout: 30_000 })
+        .on('error', (e) => reject(new ProviderError('infra', 'cli_missing', e.code === 'ENOENT' ? `${name} was not found` : String(e.message).slice(0, 300))))
+        .on('close', (code) => (code === 0 ? resolve() : reject(new ProviderError('infra', 'cli_missing', `${name} --version exited with ${code}`))));
+    });
+    checked = Date.now();
+  };
+}

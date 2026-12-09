@@ -9,7 +9,7 @@ docket-notebooks is a local web app for studying. Add a book file from your PC (
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
 - **Bottom up**: long parts are read in pieces, chapters are written from their sections, and the book summary comes last. One model call at a time, and only while enough memory is free.
 - **Read as you go**: each part shows its notes as soon as they are done, with every attempt and its raw answer one click away.
-- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app; put them into Claude Code or Hermes Agent to improve them there with the rest of your skills.
+- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app, also as a Claude Code plugin (`/plugin install docket-notebooks@docket-notebooks` after `/plugin marketplace add ruridev/docket-notebooks`); copy one under a new name to change it, or install them into OpenCode or Hermes Agent to use them there.
 
 Everything runs on your machine. The book file itself is never copied or changed, and nothing is sent anywhere except to the model you set up.
 
@@ -30,7 +30,7 @@ Open http://127.0.0.1:4630 and create your account. Details: [docs/setup.md](doc
 
 docket-notebooks listens on `127.0.0.1` only and keeps the text of your books in `data/`, readable by your user only. It reads book files only from your home folder (or the folders in `DOCKET_NOTEBOOKS_ROOTS`), and talks to model servers on this PC only. Don't run it on a PC you share with other people.
 
-A summary method that uses [Claude Code](https://claude.com/claude-code) sends the book's text to the Claude Code CLI on your PC (`claude`), with no tools, so it cannot read or change files. The text then goes to Anthropic as with any Claude Code use. A method that uses a model server on this PC keeps the text on this PC. Every run leaves a record where the agent keeps its own (Claude Code's sessions, or `<Hermes home>/runs/docket-notebooks/`), with the book's text in it; docket-notebooks never deletes them ([run records](docs/setup.md#run-records)). Details: [docs/SECURITY.md](docs/SECURITY.md).
+A summary method that uses [Claude Code](https://claude.com/claude-code) sends the book's text to the Claude Code CLI on your PC (`claude`), with no tools, so it cannot read or change files. The text then goes to Anthropic as with any Claude Code use. A method that uses a model server on this PC keeps the text on this PC. A method that uses OpenCode or Hermes Agent runs the agent in a fresh folder with a read-only copy of its skill (in a sandbox on macOS and Linux). Every run leaves a record where the agent keeps its own (Claude Code's sessions, `~/.local/share/opencode/runs/docket-notebooks/` or `<Hermes home>/runs/docket-notebooks/`), with the book's text in it; docket-notebooks never deletes them ([run records](docs/setup.md#run-records)). Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Documentation
 
