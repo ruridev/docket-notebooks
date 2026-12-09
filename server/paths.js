@@ -17,3 +17,14 @@ export function portFromArgs(argv = process.argv) {
   const v = Number(arg ? arg.slice(7) : process.env.DOCKET_NOTEBOOKS_PORT || 4630);
   return Number.isInteger(v) && v > 0 && v < 65536 ? v : 4630;
 }
+
+/** The agent environments skills can be read from: Claude Code's folder and the Hermes Agent home. */
+export function agentHomes(env = process.env, platform = process.platform) {
+  const home = os.homedir();
+  const hermes = env.DOCKET_NOTEBOOKS_HERMES_HOME || env.HERMES_HOME
+    || (platform === 'win32' ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'hermes') : path.join(home, '.hermes'));
+  return {
+    claude: path.resolve(env.DOCKET_NOTEBOOKS_CLAUDE_DIR || env.CLAUDE_CONFIG_DIR || path.join(home, '.claude')),
+    hermes: path.resolve(hermes),
+  };
+}

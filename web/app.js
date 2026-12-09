@@ -267,7 +267,7 @@ function attemptsBody() {
   const about = result ? `<dl class="about">
       <dt>${esc(tr('aboutMethod'))}</dt><dd>${esc(result.method)}</dd>
       <dt>${esc(tr('f_model'))}</dt><dd>${esc(result.model || '-')}</dd>
-      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(tr('skillVer', { name: result.skill, v: result.skillVersion, level: result.kind, lv: result.levelVersion }))}</dd>
+      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(result.skill)}</dd>
       <dt>${esc(tr('aboutAt'))}</dt><dd>${esc(when(result.at))}</dd>
       <dt>${esc(tr('aboutTook'))}</dt><dd>${esc(minSec(result.ms))}</dd>
       ${result.hint ? `<dt>${esc(tr('aboutHint'))}</dt><dd>${esc(result.hint)}</dd>` : ''}
@@ -407,10 +407,12 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['methods', 'connections', 'tocReader', 'registers', 'memory'];
+const PANES = [['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
+const SAVED_PANES = ['methods', 'connections', 'tocReader', 'memory'];
 // Panes that read the settings but have nothing to save
 const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
+// Reasoning levels each kind of connection takes ('' leaves it to the CLI).
+const EFFORTS = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'], hermes: ['', 'none', 'low', 'medium', 'high'] };
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -435,12 +437,10 @@ async function loadModels(connId) {
   const r = await api('/api/connections/check', { method: 'POST', body: { connection: c } });
   if (r.data.models) {
     sd.models[connId] = r.data.models;
-    const loaded = c.kind === 'claude' ? [] : r.data.models.filter((m) => m.loaded).map((m) => m.id);
-    if (c.kind === 'claude') { sd.checks[connId] = tr('conn_ok_cli'); if (route().view === 'settings') renderSettings(route().pane); return; }
-    sd.checks[connId] = loaded.length ? tr('conn_ok', { models: loaded.join(', ') }) : tr('conn_ok_none');
+    sd.checks[connId] = tr('conn_ok_cli', { name: c.kind });
   } else {
     sd.models[connId] = null;
-    sd.checks[connId] = tr(r.data.error === 'address' ? 'err_s_address' : 'conn_err');
+    sd.checks[connId] = tr('conn_err');
   }
   if (route().view === 'settings') renderSettings(route().pane);
 }
@@ -452,7 +452,8 @@ function methodsPane() {
   let form = '';
   if (m) {
     const models = sd.models[m.connection];
-    if (models === undefined) loadModels(m.connection);
+    const kind = st.connections.find((c) => c.id === m.connection)?.kind;
+    if (kind === 'claude' && models === undefined) loadModels(m.connection);
     const modelCtl = models?.length
       ? `<select data-m="model">${(models.some((x) => x.id === m.model) || !m.model ? '' : opt(m.model, m.model, m.model))}${opt('', '', m.model)}${models.map((x) => opt(x.id, x.id, m.model)).join('')}</select>`
       : `<input data-m="model" value="${esc(m.model)}" spellcheck="false">`;
@@ -460,10 +461,8 @@ function methodsPane() {
       ${row(tr('f_name'), `<input data-m="name" value="${esc(m.name)}" maxlength="80">`)}
       ${row(tr('f_desc'), `<input data-m="description" value="${esc(m.description)}" maxlength="200">`)}
       ${row(tr('f_connection'), `<select data-m="connection">${st.connections.map((c) => opt(c.id, c.name, m.connection)).join('')}</select>`)}
-      ${row(tr('f_model'), modelCtl)}
-      ${row(tr('f_effort'), `<select data-m="effort">${st.connections.find((c) => c.id === m.connection)?.kind === 'claude'
-        ? ['', 'low', 'medium', 'high', 'xhigh', 'max'].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')
-        : opt('off', tr('eff_off'), m.effort) + opt('on', tr('eff_on'), m.effort)}</select>`)}
+      ${kind === 'claude' ? row(tr('f_model'), modelCtl) : ''}
+      ${EFFORTS[kind] ? row(tr('f_effort'), `<select data-m="effort">${EFFORTS[kind].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')}</select>`) : ''}
       ${row(tr('f_skill'), `<select data-m="skill">${sd.skills.map((k) => opt(k.name, k.title, m.skill)).join('')}</select>`)}
       ${row(tr('f_language'), `<select data-m="language">${OUT_LANGS.map((l) => opt(l, l === 'auto' ? tr('lang_auto') : LANG_NAMES[l], m.language)).join('')}</select>`)}
       <h4>${esc(tr('limits'))}</h4>
@@ -483,64 +482,61 @@ function connectionsPane() {
   if (c) {
     form = `<h4>${esc(c.name || tr('newConnection'))}</h4>
       ${row(tr('f_name'), `<input data-c="name" value="${esc(c.name)}" maxlength="80">`)}
-      ${row(tr('f_kind'), `<select data-c="kind">${opt('local', tr('kind_local'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
-      ${c.kind === 'claude' ? row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="claude" spellcheck="false">`) : `
-      ${row(tr('f_baseUrl'), `<input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="http://127.0.0.1:8080" spellcheck="false">`)}
-      ${row(tr('f_checkLoaded'), `<span><input type="checkbox" data-c="checkLoaded" ${c.checkLoaded !== false ? 'checked' : ''}></span>`)}
-      ${row(tr('f_jsonSchema'), `<span><input type="checkbox" data-c="jsonSchema" ${c.jsonSchema !== false ? 'checked' : ''}></span>`)}`}
-      ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}
+      ${row(tr('f_kind'), `<select data-c="kind">${c.kind === 'local' ? `<option value="local" selected disabled>${esc(tr('kind_local'))}</option>` : ''}${opt('hermes', tr('kind_hermes'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
+      ${c.kind === 'local' ? row('', `<p class="note err">${esc(tr('conn_local_retired'))}</p>`) : `
+      ${row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="${esc(c.kind)}" spellcheck="false">`)}
+      ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}`}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }
   return `<h3>${esc(tr('connections'))}</h3>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
     <p><button class="btn" type="button" data-act="addConnection">+ ${esc(tr('addConnection'))}</button></p>${form}`;
 }
 
-/** Registers: each language's instruction, the file's text unless changed here. A text set back to the file's is no change. */
-function registersPane() {
-  const files = sd.registerFiles || {};
-  const mine = sd.settings.registers || {};
-  const names = [...new Set([...Object.keys(files), ...Object.keys(mine)])];
-  const langName = (l) => (l === 'default' ? tr('reg_default') : LANG_NAMES[l] || l);
-  const blocks = names.map((name) => {
-    const langs = [...new Set(['default', ...Object.keys(files[name] || {}), ...Object.keys(mine[name] || {})])];
-    const rows = langs.map((l) => {
-      const changed = mine[name]?.[l] !== undefined;
-      const value = changed ? mine[name][l] : files[name]?.[l] || '';
-      return `<div class="form-row top"><label>${esc(langName(l))}</label><span class="reg-cell"><textarea rows="4" data-reg="${esc(name)}|${esc(l)}">${esc(value)}</textarea>
-        ${changed && files[name]?.[l] !== undefined ? `<button class="btn btn-sm" type="button" data-reg-reset="${esc(name)}|${esc(l)}">${esc(tr('reg_reset'))}</button>` : ''}</span></div>`;
-    }).join('');
-    const free = OUT_LANGS.filter((l) => l !== 'auto' && !langs.includes(l));
-    return `<h4>${esc(name)}</h4>${rows}${free.length ? `<div class="form-row"><label></label><span class="inline"><select data-reg-add-lang="${esc(name)}">${free.map((l) => opt(l, LANG_NAMES[l], '')).join('')}</select><button class="btn btn-sm" type="button" data-reg-add="${esc(name)}">${esc(tr('reg_add'))}</button></span></div>` : ''}`;
-  }).join('');
-  return `<h3>${esc(tr('registersPane'))}</h3><p class="help">${esc(tr('reg_help'))}</p>${blocks}`;
-}
-
-function setRegister(name, lang, text) {
-  const files = sd.registerFiles || {};
-  const mine = (sd.settings.registers ||= {});
-  if (text === undefined || text === (files[name]?.[lang] ?? null)) { if (mine[name]) delete mine[name][lang]; }
-  else (mine[name] ||= {})[lang] = text;
-  if (mine[name] && !Object.keys(mine[name]).length) delete mine[name];
-  sd.note = '';
-}
-
-/** The skills: the app's and your own, each opened read-only with its files. */
+/**
+ * The skills: where they are read from (the app, Claude Code or Hermes Agent), a button to put the app's
+ * skills there, and each skill opened read-only with its files. Its folder and why a copy was passed
+ * over are shown only when they apply.
+ */
 function skillsPane() {
+  const sp = sd.skillPlaces || { where: 'app', places: {} };
+  const placeName = (p) => tr(`sk_place_${p}`);
+  const options = ['app', 'claude', 'hermes'].map((p) => {
+    const here = p === 'app' || sp.places[p]?.available;
+    return `<option value="${p}"${sp.where === p ? ' selected' : ''}${here ? '' : ' disabled'}>${esc(here ? placeName(p) : tr('sk_notHere', { place: placeName(p) }))}</option>`;
+  }).join('');
+  const env = sp.where !== 'app' ? sp.places[sp.where] : null;
+  const missing = env?.missing?.length ? `<p class="help">${esc(tr('sk_missing', { n: env.missing.length, place: placeName(sp.where) }))}</p>
+    <div class="form-row"><label></label><span class="inline"><button class="btn" type="button" data-sk-install="${esc(sp.where)}">${esc(tr('sk_install', { place: placeName(sp.where) }))}</button><span class="help mono">${esc(env.dir)}</span></span></div>` : '';
+  const done = sd.skillNote ? `<p class="help">${esc(sd.skillNote)}</p>` : '';
+  const where = `<div class="form-row"><label>${esc(tr('sk_where'))}</label><select data-skills-place>${options}</select></div>${missing}${done}`;
   const sel = sd.sel.skill || sd.skills[0]?.name;
   const rows = `<div class="mlist">${sd.skills.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>`;
   const k = sd.skills.find((x) => x.name === sel);
   const files = sd.skillFiles?.[sel];
-  if (k && !files) loadSkill(sel);
+  if (k && files === undefined) loadSkill(sel);
+  const problem = files?.problem ? `<p class="note err">${esc(tr('sk_problem', { place: placeName(sp.where), why: tr(`sk_pb_${files.problem.code}`, { file: files.problem.file || '' }) }))}</p>` : '';
+  const update = files?.canUpdate ? `<p class="help">${esc(tr('sk_updateHelp'))}</p><p><button class="btn" type="button" data-sk-update="${esc(k.name)}">${esc(tr('sk_update'))}</button></p>` : '';
+  const list = files ? [['SKILL.md', files.system], ...Object.entries(files.prompts).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
   const detail = k ? `<h4>${esc(k.title)}</h4>
-    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd><dt>${esc(tr('sk_version'))}</dt><dd>${esc(k.version)}</dd><dt>${esc(tr('sk_source'))}</dt><dd>${esc(tr(`sk_src_${k.source}`))}</dd></dl>
-    ${files ? [['skill.md', files.system], ...Object.entries(files.prompts).map(([l, t]) => [`${l}.md`, t])].map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('') : ''}` : '';
-  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${rows}${detail}`;
+    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
+    ${problem}${update}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
+  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${where}${rows}${detail}`;
+}
+
+/** Changes where skills are read from, puts the app's skills into an environment, or updates one; then reads the skills again. */
+async function skillsCall(url, method, body) {
+  const r = await api(url, { method, body });
+  sd.skillNote = r.ok && r.data.installed ? [r.data.installed.length ? tr('sk_installed', { n: r.data.installed.length }) : '', r.data.kept.length ? tr('sk_kept', { n: r.data.kept.length }) : ''].filter(Boolean).join(' ')
+    : r.ok ? '' : tr('sk_failed');
+  if (r.ok && r.data.skillPlaces) { sd.skillPlaces = r.data.skillPlaces; sd.skills = r.data.skills; sd.settings.skillsFrom = r.data.skillPlaces.where; }
+  sd.skillFiles = {};
+  renderSettings('skills');
 }
 
 async function loadSkill(name) {
   (sd.skillFiles ||= {})[name] = null;
   const r = await api(`/api/skills/${encodeURIComponent(name)}`);
-  if (r.ok) sd.skillFiles[name] = r.data.skill;
+  sd.skillFiles[name] = r.ok ? r.data.skill : null;
   if (route().view === 'settings') renderSettings(route().pane);
 }
 
@@ -548,14 +544,15 @@ async function loadSkill(name) {
 function tocPane() {
   const st = sd.settings;
   const t = (st.tocReader ||= { connection: '', model: '' });
-  const models = t.connection ? sd.models[t.connection] : null;
-  if (t.connection && models === undefined) loadModels(t.connection);
+  const claude = st.connections.find((c) => c.id === t.connection)?.kind === 'claude';
+  const models = claude ? sd.models[t.connection] : null;
+  if (claude && models === undefined) loadModels(t.connection);
   const modelCtl = models?.length
     ? `<select data-toc="model">${opt('', '', t.model)}${models.map((x) => opt(x.id, x.id, t.model)).join('')}</select>`
     : `<input data-toc="model" value="${esc(t.model)}" spellcheck="false">`;
   return `<h3>${esc(tr('tocPane'))}</h3><p class="help">${esc(tr('toc_help'))}</p>
     ${row(tr('f_connection'), `<select data-toc="connection">${opt('', tr('toc_none'), t.connection)}${st.connections.map((c) => opt(c.id, c.name, t.connection)).join('')}</select>`)}
-    ${t.connection ? row(tr('f_model'), modelCtl) : ''}`;
+    ${claude ? row(tr('f_model'), modelCtl) : ''}`;
 }
 
 function memoryPaneHtml() {
@@ -584,7 +581,6 @@ function renderSettings(pane) {
   const langs = Object.entries(LANGS).map(([id, label]) => `<button type="button" class="radio${lang === id ? ' on' : ''}" role="radio" aria-checked="${lang === id}" data-lang-pick="${id}"><span class="ring"></span>${esc(label)}</button>`).join('');
   const body = pane === 'methods' ? methodsPane()
     : pane === 'connections' ? connectionsPane()
-    : pane === 'registers' ? registersPane()
     : pane === 'tocReader' ? tocPane()
     : pane === 'skills' ? skillsPane()
       : pane === 'memory' ? memoryPaneHtml()
@@ -627,12 +623,12 @@ function settingsInput(el, redraw) {
     const f = el.dataset.m;
     if (f === 'timeoutMin') m.timeoutSec = Math.max(1, val) * 60;
     else m[f] = val;
-    if (f === 'connection') { m.model = ''; m.effort = st.connections.find((c) => c.id === val)?.kind === 'claude' ? '' : 'off'; }
+    if (f === 'connection') { m.model = ''; m.effort = ''; }
     if (f === 'model') { const info = sd.models[m.connection]?.find((x) => x.id === val); if (info?.context) m.contextTokens = info.context; }
   } else if (el.dataset.c) {
     const c = st.connections.find((x) => x.id === sd.sel.connection);
     c[el.dataset.c] = val;
-    if (['baseUrl', 'bin', 'kind'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
+    if (['bin', 'kind'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
   } else if (el.dataset.toc) {
     st.tocReader[el.dataset.toc] = val;
     if (el.dataset.toc === 'connection') st.tocReader.model = '';
@@ -647,14 +643,14 @@ function settingsAction(act) {
   const st = sd.settings;
   switch (act) {
     case 'addMethod': {
-      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: 'off', skill: (sd.skills.find((k) => k.name === 'study-notes') || sd.skills[0])?.name || '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
+      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: '', skill: (sd.skills.find((k) => k.name === 'docket-notebooks-study-notes') || sd.skills[0])?.name || '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
       st.methods.push(m);
       sd.sel.method = m.id;
       break;
     }
     case 'delMethod': st.methods = st.methods.filter((x) => x.id !== sd.sel.method); sd.sel.method = st.methods[0]?.id || null; break;
     case 'addConnection': {
-      const c = { id: newId(), kind: 'local', name: '', baseUrl: '', checkLoaded: true, jsonSchema: true };
+      const c = { id: newId(), kind: 'hermes', name: '' };
       st.connections.push(c);
       sd.sel.connection = c.id;
       break;
@@ -705,8 +701,8 @@ document.addEventListener('click', async (e) => {
     return render();
   }
   if (d.node && book) { ui.node = d.node; return renderBook(); }
-  if (d.regReset) { const [name, l] = d.regReset.split('|'); setRegister(name, l, undefined); return renderSettings('registers'); }
-  if (d.regAdd) { const l = $(`[data-reg-add-lang="${d.regAdd}"]`).value; setRegister(d.regAdd, l, ''); (sd.settings.registers[d.regAdd] ||= {})[l] = ''; return renderSettings('registers'); }
+  if (d.skInstall) return skillsCall('/api/skills/install', 'POST', { place: d.skInstall });
+  if (d.skUpdate) return skillsCall(`/api/skills/${encodeURIComponent(d.skUpdate)}/update`, 'POST', {});
   if (d.selMethod) { sd.sel.method = d.selMethod; return renderSettings('methods'); }
   if (d.selSkill) { sd.sel.skill = d.selSkill; return renderSettings('skills'); }
   if (d.selConnection) { sd.sel.connection = d.selConnection; return renderSettings('connections'); }
@@ -730,10 +726,12 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
-  if (sd && e.target.dataset.reg) { const [name, l] = e.target.dataset.reg.split('|'); return setRegister(name, l, e.target.value); }
   if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false);
 });
-document.addEventListener('change', (e) => { if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true); });
+document.addEventListener('change', (e) => {
+  if (sd && e.target.dataset.skillsPlace !== undefined) return skillsCall('/api/skills/place', 'PUT', { place: e.target.value });
+  if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true);
+});
 
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }

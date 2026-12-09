@@ -8,4 +8,5 @@ Part: {{path}}
 {{hint}}
 {{inputs}}
 
+{{register}}
 Write everything in {{language}}, even when the text is in another language.

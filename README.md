@@ -4,12 +4,12 @@
 
 <p align="center">Summarize the books on your PC chapter by chapter, and read the notes.</p>
 
-docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown): it reads the text once, builds the contents from the PDF's bookmarks or, when there are none, from the book's own contents page and headings, and summarizes it part by part with the language model you choose: a model server on your PC (llama.cpp's llama-server, Ollama, LM Studio and others) or Claude Code.
+docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown): it reads the text once, builds the contents from the PDF's bookmarks or, when there are none, from the book's own contents page and headings, and summarizes it part by part with the language model you choose: a local model through Hermes Agent, or Claude Code.
 
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
 - **Bottom up**: long parts are read in pieces, chapters are written from their sections, and the book summary comes last. One model call at a time, and only while enough memory is free.
 - **Read as you go**: each part shows its notes as soon as they are done, with every attempt and its raw answer one click away.
-- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app, and you can add your own.
+- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app; put them into Claude Code or Hermes Agent to improve them there with the rest of your skills.
 
 Everything runs on your machine. The book file itself is never copied or changed, and nothing is sent anywhere except to the model you set up.
 

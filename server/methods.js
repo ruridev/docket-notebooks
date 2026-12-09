@@ -8,7 +8,7 @@ export function listMethods(env = process.env, saved = []) {
     name: 'Fake',
     description: 'Placeholder notes, no model',
     connection: { kind: 'fake', delayMs: Number(env.DOCKET_NOTEBOOKS_FAKE_LLM_DELAY) || 1500 },
-    model: '', effort: '', skill: 'study-notes', language: 'auto',
+    model: '', effort: '', skill: 'docket-notebooks-study-notes', language: 'auto',
     contextTokens: Number(env.DOCKET_NOTEBOOKS_FAKE_LLM_CONTEXT) || 8192, maxOutputTokens: 2048, timeoutSec: 60,
   }];
 }

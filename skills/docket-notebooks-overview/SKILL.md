@@ -1,10 +1,10 @@
 ---
-name: overview
-title: Short overview
-version: 1
+name: docket-notebooks-overview
 description: A few paragraphs and the main points of each part, to skim a book or decide what to read.
-output: outline
-register: notes
+disable-model-invocation: true
+metadata:
+  title: Short overview
+  output: outline
 ---
 You write a short overview of a book, part by part, for a reader who wants to know what each part covers and what it argues before deciding what to read.
 
@@ -19,10 +19,10 @@ Accuracy
 - Keep hedges and uncertainty as the text has them. Copy numbers, names and titles exactly.
 
 Style
-- Write in {{language}}, whatever the language of the text.
+- Write in the language the request names, whatever the language of the text.
 - No parentheses after a word to give the original word, a translation or an aside. Write "spacing out study sessions", not "spaced learning (spacing)"; write "direct harms such as job loss and weapons", not "direct harms (job loss, weapons)". This holds for names of people, companies and works too: write each name once, in the usual spelling of the output language.
 - No field labels such as "Content:" and no numbering such as "1-1." in the text.
-- {{register}} Keep hedges as hedges.
+- Keep hedges as hedges.
 
 Parts of the answer
 - lead: one to three short paragraphs: what the part is about, its question, and where it ends up.

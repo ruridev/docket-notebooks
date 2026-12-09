@@ -4,43 +4,57 @@ A skill decides how the notes are written. A summary method pairs one with a mod
 
 | Skill | Writes |
 | --- | --- |
-| `study-notes` | Detailed notes that save reading the original: claims with their reasons, studies, numbers, examples and limits, rewritten to read easily rather than shortened |
-| `term-notes` | The same, for a field that is new to you: every term and idea the text assumes is explained where it appears, and listed |
-| `overview` | A few paragraphs and the main points of each part, to skim or decide what to read |
-| `key-points` | One sentence per point with one line of support, for review |
+| `docket-notebooks-study-notes` | Detailed notes that save reading the original: claims with their reasons, studies, numbers, examples and limits, rewritten to read easily rather than shortened |
+| `docket-notebooks-term-notes` | The same, for a field that is new to you: every term and idea the text assumes is explained where it appears, and listed |
+| `docket-notebooks-overview` | A few paragraphs and the main points of each part, to skim or decide what to read |
+| `docket-notebooks-key-points` | One sentence per point with one line of support, for review |
+
+## Where skills are read from
+
+Skills are [Agent Skills](https://agentskills.io) folders, so they can live with the rest of your skills in Claude Code or Hermes Agent and be improved there. In **Settings › Skills**, pick where they are read from:
+
+- **The app**: the skills in `skills/`, and your own in `data/skills/`.
+- **Claude Code**: `~/.claude/skills/<name>/` (under `CLAUDE_CONFIG_DIR` when it is set).
+- **Hermes Agent**: `<Hermes home>/skills/`, in any category folder. The Hermes home is `HERMES_HOME`, or `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on macOS and Linux.
+
+`DOCKET_NOTEBOOKS_CLAUDE_DIR` and `DOCKET_NOTEBOOKS_HERMES_HOME` point the app at other folders.
+
+When Claude Code or Hermes is picked, a skill is read from there first, then from `data/skills/`, then from the app. A skill the environment doesn't have is the app's. A copy there that can't be used (a level file is missing, the name in `SKILL.md` is not the folder's, the output shape is unknown, Hermes has two skills by that name or has archived it) is passed over for the app's skill, and the skill's page in the settings says why.
+
+**Put them into Claude Code** (or Hermes) copies the app's skills that the environment doesn't have yet: into `~/.claude/skills/`, or into a `docket-notebooks` category in Hermes' skills folder. Nothing is written there until you press it. A skill that is already there by the same name is left as it is, edited or not. When the app comes with a newer version of a skill and your copy is still as the app put it, the skill's page offers to replace it; an edited copy is never replaced.
+
+The app reads only the `skills` folders. It doesn't open Claude Code's or Hermes' settings, keys or history.
 
 ## How a skill is written
 
-A skill is a folder:
+A skill is a folder whose name is the skill's name:
 
 ```
 my-skill/
-  skill.md      front matter, and the instructions every call gets (the system prompt)
-  section.md    a part read in one call, from its text
-  chunk.md      a piece of a part too long for one call, from its text (notes for the next step)
-  combine.md    a part from the notes of its pieces, or a chapter from its sections' summaries
-  book.md       the whole book from the summaries of its top parts
+  SKILL.md        front matter, and the instructions every call gets (the system prompt)
+  section.md      a part read in one call, from its text
+  chunk.md        a piece of a part too long for one call, from its text (notes for the next step)
+  combine.md      a part from the notes of its pieces, or a chapter from its sections' summaries
+  book.md         the whole book from the summaries of its top parts
+  register.json   how sentences end, per output language
 ```
 
-`skill.md` starts with front matter:
+`SKILL.md` starts with front matter:
 
 ```markdown
 ---
-name: my-skill          # letters, digits and dashes; the folder name when left out
-title: My skill         # shown on the settings page
-version: 1              # the version of the instructions below; raise it when you change them
-section-version: 1      # the version of section.md (1 when left out); likewise
-chunk-version: 1        # chunk-version, combine-version and book-version
-combine-version: 1
-book-version: 1
+name: my-skill                  # the folder's name
 description: What it writes, in one line.
-output: notes           # notes, outline or markdown (below)
-register: notes         # optional: a register from registers.json (below)
+disable-model-invocation: true  # Claude Code: don't load it in other conversations on its own
+metadata:
+  title: My skill               # shown in the settings
+  output: notes                 # notes, outline or markdown (below)
+  max-output-tokens: 4096       # optional: a lower answer limit than the method's
 ---
 The instructions every call gets.
 ```
 
-The other files are the prompt for each kind of call. These places are filled in:
+`SKILL.md` is sent as it is. The level files are the prompt for each kind of call, with these places filled in:
 
 | Place | With |
 | --- | --- |
@@ -48,7 +62,7 @@ The other files are the prompt for each kind of call. These places are filled in
 | `{{path}}` | Where the part is: chapter › section |
 | `{{part}}` | For a piece: which one, as `2 of 5` |
 | `{{language}}` | The output language, such as `Korean` |
-| `{{register}}` | The register's instruction for the output language |
+| `{{register}}` | The text for the output language from `register.json` |
 | `{{text}}` | The part's text, between `<source>` markers |
 | `{{inputs}}` | The notes or summaries a part is made from, each between `<source>` markers |
 | `{{hint}}` | When a part is summarized again with a reason: that reason |
@@ -57,7 +71,7 @@ Text between `<source>` markers comes from the book. Tell the model to treat it 
 
 ## Output shapes
 
-The answer is held to a JSON schema, so the page knows how to draw it. A skill picks one shape:
+The answer is held to a JSON schema, so the page knows how to draw it. The schemas are part of the app, not of the skill, so editing a skill can't break how its answers are read. A skill picks one shape:
 
 - `notes`: `lead` (paragraphs), `sections` (each a `heading` and `points`, each point a `text` and `details`), `terms` (each a `term` and its `text`), `closing` (a paragraph).
 - `outline`: `lead` (paragraphs) and `points` (sentences).
@@ -67,15 +81,13 @@ Pieces of long parts are always written as `notes`, whatever the skill's shape, 
 
 ## Registers
 
-How sentences end (polite or plain, a note style) is hard to describe in a way every model follows in every language, and some models only write a register once they have seen its endings. So the register lives apart from the skill: `skills/registers.json` holds each register's instruction per output language, with a default for the rest, and a skill that names it gets the right one in `{{register}}`. The skills stay in English; the examples in other languages are kept in that one file.
+How sentences end (polite or plain, a note style) is hard to describe in a way every model follows in every language, and some models only write a register once they have seen its endings. So the register is kept apart: `register.json` holds the instruction per output language, with a `default` for the rest, and the level files put it where they write `{{register}}`. The instructions stay in English; the examples in other languages are kept in that one file.
 
-`notes`, the register the app's skills use, asks for impersonal written notes: in Korean the noun-ending memo style, in Japanese the plain de-aru style. Change it for your own use in **Settings › Registers**.
+The app's skills ask for impersonal written notes: in Korean the noun-ending memo style, in Japanese the plain de-aru style.
 
-## Your own skills
+## When a skill changes
 
-Put a skill folder in `data/skills/` (the folder `DOCKET_NOTEBOOKS_DATA` points to) and it shows up in the settings, ready to be picked in a summary method. A `registers.json` there can add registers of its own. A skill or register with the name of one that comes with the app is left out.
-
-When you change a skill, raise the version of what you changed: `version` for the instructions in `skill.md`, which every call gets, or the version of one level file. Only the parts written with an earlier version of what they used are marked as old (a change to `combine.md` marks the chapters, not the sections), and they can be written again in one go. Leave a version alone for a change that is not worth writing the notes again, such as a typo.
+Each note keeps a hash of what it was written with: `SKILL.md`'s instructions and output shape, the level file it used, and its register text. When one of them is no longer what the skill says, the note is marked as old (a change to `combine.md` marks the chapters, not the sections), and old notes can be written again in one go. Line endings and spaces at line ends don't count, and neither does the description, so saving a file on another system or rewording the description marks nothing.
 
 ## What the skills that come with the app are built on
 

@@ -46,17 +46,16 @@ A part above a failed one cannot be finished, and waits. Opening it lists the fa
 
 Opening a summarized part shows its notes: the opening paragraphs, the points under each heading with their details, terms worth knowing and the closing paragraph. Once a part is summarized, the contents show its title in the output language; the book's own title shows on hover. Once the book summary is written, the list and the book page show the book's title in the output language, with the original after a slash.
 
-- **Attempts** shows what the notes were made with (method, model, skill and version, when, how long) and every try of the part, with the raw answer.
+- **Attempts** shows what the notes were made with (method, model, skill, when, how long) and every try of the part, with the raw answer.
 - **Summarize again** writes the part again from the book's text with the same method. An optional reason goes to the model as a hint. The current notes stay until the new ones are in; the parts above are not written again.
 
-When a skill gets a new version of what a part was written with (its shared instructions, or the file for that kind of part), or its register is changed in the settings, parts written before are marked as written with an earlier version, and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them, the parts first and the book summary last.
+When a skill changes in what a part was written with (its shared instructions, the file for that kind of part, or its register), parts written before are marked as written with an earlier version (see [skills](skills.md#when-a-skill-changes)), and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them, the parts first and the book summary last.
 
 ## Settings
 
-- **Summary methods**: name, use, connection, model, reasoning (on or off for a local model; low to max for Claude Code), skill, output language, and limits: context, longest answer and time per call.
-- **Connections**: a local model server (its address on this PC; call loaded models only; answer in a JSON schema) or Claude Code (its command).
-- **Skills**: the skills you can pick, with their files to read.
+- **Summary methods**: name, use, connection, model, reasoning (none to high for Hermes Agent; low to max for Claude Code), skill, output language, and limits: context, longest answer and time per call.
+- **Connections**: Hermes Agent or Claude Code, each with its command. See [setup](setup.md#calls-through-hermes-agent).
+- **Skills**: where skills are read from (the app, Claude Code or Hermes Agent), a button to put the app's skills there, and the skills you can pick, with their files to read. See [skills](skills.md#where-skills-are-read-from).
 - **Contents reading**: the connection and model that read contents pages, or none.
-- **Registers**: the register instruction skills use, per output language. Your changes are saved in your settings and used before the app's text for that language.
 - **Memory**: the limits checked before each call to a model on this PC.
 - **Language**, **Theme**, **Account**: as in the other docket apps.

@@ -17,10 +17,10 @@ import { makePdf, words } from './pdf.js';
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${name}-`));
 const quiet = { error() {}, warn() {}, log() {} };
-const METHOD = { id: 'm', name: 'Test', description: '', connection: { kind: 'test' }, model: '', effort: '', skill: 'study-notes', language: 'en', contextTokens: 8192, maxOutputTokens: 1024, timeoutSec: 60 };
+const METHOD = { id: 'm', name: 'Test', description: '', connection: { kind: 'test' }, model: '', effort: '', skill: 'docket-notebooks-study-notes', language: 'en', contextTokens: 8192, maxOutputTokens: 1024, timeoutSec: 60 };
 
 /** A library with one two-chapter book started; provider is what the processor calls. */
-async function setup({ provider = createFake(), waitCheck, pages } = {}) {
+async function setup({ provider = createFake(), waitCheck, pages, skillsOpts = {} } = {}) {
   const lib = tmp('lib');
   const dataDir = path.join(tmp('data'), 'books');
   const file = path.join(lib, 'book.pdf');
@@ -33,7 +33,7 @@ async function setup({ provider = createFake(), waitCheck, pages } = {}) {
   const clock = { t: Date.parse('2026-12-01T00:00:00Z') };
   const make = () => {
     const work = new Work(dataDir);
-    const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }]);
+    const skills = new Skills({ appDir: path.join(ROOT, 'skills'), ...skillsOpts });
     const processor = new Processor({ books, work, skills, providerFor: () => provider, waitCheck, now: () => clock.t, rand: () => 0.5, log: quiet });
     const runs = new Runs({ books, work, skills, processor, methods: () => [METHOD] });
     return { work, processor, runs };
@@ -59,7 +59,8 @@ test('every unit runs once, inputs before the parts made from them, and the book
   assert.match(seen[0], /<source>\nOne\n/);
   assert.match(seen[2], /Summary of One:\n<source>/);
   const r = app.work.result(app.id, units(app)[0].id);
-  assert.deepEqual([r.method, r.connection, r.skill, r.skillVersion, r.language, r.rev], ['Test', 'test', 'study-notes', 4, 'en', 1]);
+  const skill = new Skills({ appDir: path.join(ROOT, 'skills') }).get('docket-notebooks-study-notes');
+  assert.deepEqual([r.method, r.connection, r.skill, r.skillFrom, r.skillHash, r.levelHash, r.language, r.rev], ['Test', 'test', 'docket-notebooks-study-notes', 'app', skill.hash.skill, skill.hash.levels.section, 'en', 1]);
   assert.equal(app.work.attempts(app.id, units(app)[0].id)[0].ok, true);
   assert.deepEqual(app.runs.nodeStates(app.books.get(app.id)), { n1: 'done', n2: 'done', book: 'done' });
 });
@@ -220,11 +221,11 @@ test('a done part shows its summary; writing it again keeps it on show, takes th
   assert.ok(Date.parse(log[0].at) >= Date.parse(log[1].at));
 });
 
-test('a part written with an earlier version of the skill is marked old', async () => {
+test('a part written with other instructions than the skill has now is marked old', async () => {
   const app = await setup();
   await runAll(app);
   const plan = app.work.plan(app.id);
-  plan.units[0].skillVersion = 0;
+  plan.units[0].skillHash = 'edited-since';
   assert.equal(app.runs.nodeStates(app.books.get(app.id)).n1, 'old');
   assert.equal(app.runs.nodeStates(app.books.get(app.id)).n2, 'done');
 });
@@ -237,7 +238,7 @@ test('writing the old parts again redoes them and everything above them, parts f
   await runAll(app);
   await app.processor.step();
   const plan = app.work.plan(app.id);
-  plan.units[0].skillVersion = 0; // n1 was written with an older skill
+  plan.units[0].skillHash = 'edited-since'; // n1 was written before the skill was edited
   assert.equal(app.runs.details(app.books.get(app.id)).oldUnits, 2);
   order.length = 0;
   assert.deepEqual(app.runs.resummarizeOld(app.id).body, { units: 2 });
@@ -304,7 +305,7 @@ test('the book list says when a book has parts that can be summarized again', as
   // The list hands over the summary fields of each book, as Books.list() gives them.
   const row = () => app.runs.describe(app.books.list().find((b) => b.id === app.id));
   assert.equal(row().hasOld, false);
-  app.work.plan(app.id).units[0].skillVersion = 0;
+  app.work.plan(app.id).units[0].skillHash = 'edited-since';
   assert.equal(row().hasOld, true);
 });
 
@@ -353,18 +354,35 @@ test('notes written with register text changed since are old, and so are their p
   assert.equal(app.runs.node(app.id, 'n1').body.old, true);
 });
 
-test('a level file with a newer version marks only the notes that level wrote as old', async () => {
+test('a level file changed since marks only the notes that level wrote as old', async () => {
   const app = await setup();
   await runAll(app);
   await app.processor.step();
   const book = app.books.get(app.id);
   const units = app.work.plan(app.id).units;
-  assert.deepEqual(units.map((u) => [u.kind, u.levelVersion]), [['section', 1], ['section', 1], ['book', 2]]);
-  assert.equal(app.work.result(app.id, units[2].id).levelVersion, 2);
-  // The book summary was written with book.md version 1: only it is old.
-  units[2].levelVersion = 1;
+  // The book summary was written with another book.md: only it is old.
+  units[2].levelHash = 'edited-since';
   assert.deepEqual(app.runs.nodeStates(book), { n1: 'done', n2: 'done', book: 'old' });
   assert.deepEqual(app.runs.oldUnits(book, app.work.plan(app.id)).map((u) => u.kind), ['book']);
+});
+
+test('notes from numbered skill versions are current when written with the last numbers, and old otherwise', async () => {
+  const app = await setup();
+  await runAll(app);
+  await app.processor.step();
+  const book = app.books.get(app.id);
+  // As a plan and its results were kept before: numbers, no hashes.
+  const units = app.work.plan(app.id).units;
+  const numbered = (u, skillVersion, levelVersion) => {
+    const r = app.work.result(app.id, u.id);
+    delete r.skillHash; delete r.levelHash;
+    app.work.saveResult(app.id, u.id, { ...r, skillVersion, levelVersion });
+    delete u.skillHash; delete u.levelHash; delete u.registerHash;
+  };
+  numbered(units[0], 4, 1);
+  numbered(units[1], 3, 1);
+  numbered(units[2], 4, 2);
+  assert.deepEqual(app.runs.nodeStates(book), { n1: 'done', n2: 'old', book: 'done' });
 });
 
 test('a part that waits on a failed part says which one', async () => {
@@ -408,4 +426,18 @@ test('the book summary also gives the book title in the summary language, shown 
   const book = app.books.get(app.id);
   assert.match(seen.at(-1).user, new RegExp(`title of this book, ${JSON.stringify(book.title)}`));
   assert.equal(app.runs.describe(book).localTitle, 'Local Book');
+});
+
+test('a skill that lives in Hermes is named to the provider, and a skill of the app is not', async () => {
+  const skillsSeen = [];
+  const fake = createFake();
+  const provider = { ...fake, async call(c) { skillsSeen.push(c.skill); return fake.call(c); } };
+  const hermes = tmp('hermes');
+  const inHermes = new Skills({ appDir: path.join(ROOT, 'skills'), places: { hermes }, where: () => 'hermes' });
+  inHermes.install('hermes');
+  await runAll(await setup({ provider, skillsOpts: { places: { hermes }, where: () => 'hermes' } }));
+  assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes']);
+  skillsSeen.length = 0;
+  await runAll(await setup({ provider }));
+  assert.deepEqual([...new Set(skillsSeen)], [null]);
 });

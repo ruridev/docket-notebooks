@@ -5,6 +5,7 @@ import { estimateTokens } from './tokens.js';
 import { detectLanguage } from './methods.js';
 import { LEVELS } from './skills.js';
 import { registerHashOf } from './processor.js';
+import { hashesFromVersions } from './legacy.js';
 
 const MIN_BUDGET = 500;
 
@@ -39,36 +40,40 @@ export class Runs {
     return plan.units.find((u) => u.id === id) || null;
   }
 
-  /** The skill version a done unit was written with (results from before it was kept on the unit are read). */
-  versionOf(bookId, unit) {
-    if (unit.skillVersion === undefined || unit.registerHash === undefined || unit.levelVersion === undefined) {
-      const r = this.work.result(bookId, unit.id);
-      if (unit.skillVersion === undefined) unit.skillVersion = r?.skillVersion ?? null;
-      if (unit.registerHash === undefined) unit.registerHash = r?.registerHash ?? null;
-      // Notes written before levels had versions were written with each level's first version.
-      if (unit.levelVersion === undefined) unit.levelVersion = r?.levelVersion ?? 1;
+  /**
+   * The hashes of the skill a done unit was written with, read from its result when the unit doesn't
+   * keep them yet. Notes from numbered skill versions get theirs from server/legacy.js.
+   */
+  hashesOf(book, unit) {
+    if (unit.skillHash === undefined || unit.levelHash === undefined || unit.registerHash === undefined) {
+      const r = this.work.result(book.id, unit.id);
+      const legacy = r && r.skillHash === undefined ? hashesFromVersions(book.method?.skill, unit.kind, r.skillVersion, r.levelVersion) : {};
+      unit.skillHash = r?.skillHash ?? legacy.skillHash ?? null;
+      unit.levelHash = r?.levelHash ?? legacy.levelHash ?? null;
+      unit.registerHash = r?.registerHash ?? null;
+      delete unit.skillVersion;
+      delete unit.levelVersion;
     }
-    return unit.skillVersion;
+    return unit;
   }
 
-  /** What a unit is compared with: the skill's version now, and the register text it would get now. */
+  /** What a unit is compared with: the skill's hashes now, and the register text it would get now. */
   currentOf(book) {
     const skill = this.skills.get(book.method?.skill);
     if (!skill) return null;
-    return { version: skill.version, levels: skill.levelVersions, register: registerHashOf(skill.register ? skill.register[book.method.language] || skill.register.default || '' : '') };
+    return { skill: skill.hash.skill, levels: skill.hash.levels, register: registerHashOf(skill.register ? skill.register[book.method.language] || skill.register.default || '' : '') };
   }
 
   /**
-   * Written with an earlier version of the skill's shared instructions or of the level file this unit
-   * used, or with register text changed since on the settings page (notes written before the register
-   * was kept count by version only).
+   * Written with other instructions than the skill has now: its SKILL.md, the level file this unit used,
+   * or the register text (notes written before that was kept count by the rest only).
    */
   isOld(book, unit, current = this.currentOf(book)) {
     if (!current) return false;
-    const v = this.versionOf(book.id, unit);
-    return (v !== null && v < current.version)
-      || (v !== null && unit.levelVersion < (current.levels[unit.kind] ?? 1))
-      || (unit.registerHash != null && unit.registerHash !== current.register);
+    const h = this.hashesOf(book, unit);
+    if (h.skillHash === null) return false;
+    return h.skillHash !== current.skill || h.levelHash !== current.levels[unit.kind]
+      || (h.registerHash != null && h.registerHash !== current.register);
   }
 
   /**
@@ -135,7 +140,7 @@ export class Runs {
     return out;
   }
 
-  /** A part's summary for the reading page: the latest result, the skill's current version, and whether it is being written again. */
+  /** A part's summary for the reading page: the latest result, whether the skill has changed since, and whether it is being written again. */
   node(id, node) {
     const book = this.books.get(id);
     const plan = this.work.plan(id);
@@ -145,7 +150,7 @@ export class Runs {
     const r = this.work.result(id, fin.id);
     const writing = this.unitsOf(plan, node).some((u) => u.status !== 'done');
     return { status: 200, body: {
-      result: r && { title: r.title || null, kind: r.kind, levelVersion: r.levelVersion ?? 1, output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill, skillVersion: r.skillVersion,
+      result: r && { title: r.title || null, kind: r.kind, output: r.output, data: r.data, method: r.method, model: r.model, effort: r.effort, skill: r.skill,
         language: r.language, at: r.at, ms: r.ms, inputTokens: r.inputTokens, outputTokens: r.outputTokens, rev: r.rev, hint: r.hint },
       old: fin.status === 'done' && this.isOld(book, fin),
       writing,
@@ -239,7 +244,7 @@ export class Runs {
     if (!plan.bookUnit) return { status: 400, body: { error: 'empty' } };
     const snapshot = {
       id: method.id, name: method.name, connection: method.connection, model: method.model, effort: method.effort,
-      skill: skill.name, skillVersion: skill.version,
+      skill: skill.name,
       language: method.language === 'auto' ? detectLanguage(pages) : method.language,
       contextTokens: method.contextTokens, maxOutputTokens: answerTokens, timeoutSec: method.timeoutSec,
     };
@@ -316,7 +321,8 @@ export class Runs {
       if (u.status !== 'pending' && u.status !== 'running' && u.status !== 'failed') continue;
       const had = this.work.result(id, u.id);
       u.status = had ? 'done' : 'canceled';
-      if (had) u.skillVersion = had.skillVersion ?? null;
+      // Its hashes are read again from the result it keeps.
+      if (had) { delete u.skillHash; delete u.levelHash; delete u.registerHash; }
       delete u.retryAt; delete u.fail; delete u.hint;
     }
     this.work.savePlan(id);

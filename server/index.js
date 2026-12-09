@@ -3,11 +3,12 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { DATA_DIR, ROOT, WEB_DIR, allowedRoots, portFromArgs } from './paths.js';
+import { DATA_DIR, ROOT, WEB_DIR, agentHomes, allowedRoots, portFromArgs } from './paths.js';
 import { createAuth } from './auth.js';
 import { Books } from './books.js';
 import { Work } from './work.js';
 import { Skills } from './skills.js';
+import { renameSkills } from './legacy.js';
 import { Processor } from './processor.js';
 import { Runs } from './runs.js';
 import { listMethods } from './methods.js';
@@ -93,8 +94,15 @@ function serveStatic(req, res, pathname) {
 const books = new Books(path.join(DATA_DIR, 'books'), { roots: allowedRoots() });
 const work = new Work(path.join(DATA_DIR, 'books'));
 const settings = new Settings(path.join(DATA_DIR, 'settings.json'));
-const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }, { dir: path.join(DATA_DIR, 'skills'), source: 'user' }], () => settings.get().registers);
-const processor = new Processor({ books, work, skills, providerFor: makeProvider, waitCheck: (book, provider) => memoryWait(settings.get().memory, provider) });
+const skills = new Skills({
+  appDir: path.join(ROOT, 'skills'), dataDir: path.join(DATA_DIR, 'skills'), places: agentHomes(),
+  where: () => settings.get().skillsFrom, installedFile: path.join(DATA_DIR, 'skills-installed.json'),
+});
+renameSkills(settings, books);
+// A book keeps a copy of its method; its connection is the one in the settings now, when it is still
+// there, so a connection switched to another kind applies to the books that use it.
+const providerFor = (method) => makeProvider({ ...method, connection: settings.get().connections.find((c) => c.id === method?.connection?.id) || method?.connection });
+const processor = new Processor({ books, work, skills, providerFor, waitCheck: (book, provider) => memoryWait(settings.get().memory, provider) });
 const runs = new Runs({ books, work, skills, processor, methods: () => listMethods(process.env, settings.methods()) });
 const settingsRoute = settingsRoutes(settings, { skills, memoryNow, makeConnection: (connection) => makeProvider({ connection, model: '' }) });
 books.describe = (b) => runs.describe(b);

@@ -1,30 +1,32 @@
 // The settings page's data, in data/settings.json:
-//   connections  where summaries are written: { id, kind: 'local', name, baseUrl, checkLoaded, jsonSchema }
-//                or { id, kind: 'claude', name, bin } (the Claude Code command, 'claude' when on PATH)
+//   connections  where summaries are written: { id, kind: 'hermes', name, bin } (Hermes Agent, which reaches
+//                the local models) or { id, kind: 'claude', name, bin } (Claude Code); the command, found on
+//                PATH when left out. A connection of the old 'local' kind (a model server called directly)
+//                is kept as it was until it is switched; it can't be called.
 //   methods      summary methods: { id, name, description, connection, model, effort, skill, language,
 //                contextTokens, maxOutputTokens, timeoutSec }
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
 //   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
 //                connection '' for none (headings only)
-//   registers    register texts changed on this page: { name: { language or 'default': text } }; they
-//                win over skills/registers.json for that language, and removing one brings the file's back
+//   skillsFrom   where skills are read from first: 'app', 'claude' (Claude Code) or 'hermes' (Hermes Agent)
 // Nothing secret is kept here. Everything the page sends is checked field by field; anything else is dropped.
 import crypto from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import { readJson, writeJson } from './store.js';
-import { localBase } from './providers/local.js';
+import { HERMES_EFFORTS } from './providers/hermes.js';
 import { CLAUDE_EFFORTS } from './providers/claude.js';
+import { PLACES } from './skills.js';
 
 export const DEFAULTS = {
   connections: [],
   methods: [],
   memory: { enabled: true, minAvailableGB: 2, maxUsedPercent: 90, checkIntervalSec: 30 },
-  registers: {},
+  skillsFrom: 'app',
   tocReader: { connection: '', model: '' },
 };
-const REGISTER = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const REG_LANG = /^([a-z]{2}|default)$/;
-const KINDS = ['local', 'claude'];
-const EFFORTS = { local: ['off', 'on'], claude: CLAUDE_EFFORTS };
+const KINDS = ['hermes', 'claude', 'local'];
+const EFFORTS = { hermes: HERMES_EFFORTS, claude: CLAUDE_EFFORTS, local: [''] };
 export const LANGUAGES = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 
 const ID = /^[a-z0-9]{1,16}$/;
@@ -33,20 +35,21 @@ const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const int = (v, min, max, dflt) => { const n = Number(v); return Number.isInteger(n) && n >= min && n <= max ? n : dflt; };
 const num = (v, min, max, dflt) => { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : dflt; };
 
-/** Checks what the page sent: { settings } or { error, at }. */
-export function checkSettings(input, { skillNames = [] } = {}) {
-  const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, registers: {}, tocReader: { connection: '', model: '' } };
+/**
+ * Checks what the page sent: { settings } or { error, at }. localIds: the saved connections of the old
+ * 'local' kind, the only ones that may keep it.
+ */
+export function checkSettings(input, { skillNames = [], localIds = [] } = {}) {
+  const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, skillsFrom: PLACES.includes(input?.skillsFrom) ? input.skillsFrom : 'app', tocReader: { connection: '', model: '' } };
   const conns = Array.isArray(input?.connections) ? input.connections.slice(0, 20) : [];
   for (const [i, c] of conns.entries()) {
-    const kind = KINDS.includes(c?.kind) ? c.kind : null;
+    const kind = KINDS.includes(c?.kind) && (c.kind !== 'local' || localIds.includes(c.id)) ? c.kind : null;
     const name = str(c?.name, 80);
     if (!kind || !name) return { error: 'connection', at: i };
     const conn = { id: ID.test(c.id) ? c.id : newId(), kind, name };
-    if (kind === 'local') {
-      if (!localBase(c.baseUrl)) return { error: 'address', at: i };
-      Object.assign(conn, { baseUrl: str(c.baseUrl, 300), checkLoaded: c.checkLoaded !== false, jsonSchema: c.jsonSchema !== false });
-    }
-    if (kind === 'claude') conn.bin = str(c.bin, 500) || 'claude';
+    // Kept as it was, to be switched by hand.
+    if (kind === 'local') Object.assign(conn, { baseUrl: str(c.baseUrl, 300), checkLoaded: c.checkLoaded !== false, jsonSchema: c.jsonSchema !== false });
+    else conn.bin = str(c.bin, 500) || kind;
     out.connections.push(conn);
   }
   const ids = new Set(out.connections.map((c) => c.id));
@@ -83,17 +86,6 @@ export function checkSettings(input, { skillNames = [] } = {}) {
     if (!ids.has(tr.connection)) return { error: 'toc_connection' };
     out.tocReader = { connection: tr.connection, model: str(tr.model, 200) };
   }
-  const regs = input?.registers && typeof input.registers === 'object' ? Object.entries(input.registers).slice(0, 20) : [];
-  for (const [name, langs] of regs) {
-    if (!REGISTER.test(name) || !langs || typeof langs !== 'object') return { error: 'register' };
-    const kept = {};
-    for (const [lang, text] of Object.entries(langs).slice(0, 40)) {
-      if (!REG_LANG.test(lang)) return { error: 'register_language' };
-      const t = str(text, 2000);
-      if (t) kept[lang] = t;
-    }
-    if (Object.keys(kept).length) out.registers[name] = kept;
-  }
   return { settings: out };
 }
 
@@ -102,6 +94,8 @@ export class Settings {
     this.file = file;
     const saved = readJson(file, null);
     this.value = saved ? { ...structuredClone(DEFAULTS), ...saved, memory: { ...DEFAULTS.memory, ...saved.memory } } : structuredClone(DEFAULTS);
+    // Register texts were once changed on the settings page; they are now edited in each skill's register.json.
+    delete this.value.registers;
   }
 
   get() { return this.value; }
@@ -114,23 +108,62 @@ export class Settings {
   }
 }
 
+/** A folder as the settings page shows it: under the home folder as ~/... */
+export function shownPath(p, home = os.homedir()) {
+  const rel = path.relative(home, p);
+  return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel}` : p).split(path.sep).join('/');
+}
+
+/** Where skills are read from, and for each agent environment whether it is here and which of the app's skills it lacks. */
+function skillPlaces(skills, where) {
+  const places = {};
+  for (const place of PLACES.filter((p) => p !== 'app')) {
+    const available = skills.available(place);
+    const dir = skills.root(place);
+    places[place] = { available, dir: dir ? shownPath(place === 'hermes' ? path.join(dir, 'docket-notebooks') : dir) : '', missing: available ? skills.missing(place) : [] };
+  }
+  return { where, places };
+}
+
 /**
- * GET /api/settings, PUT /api/settings, POST /api/connections/check (the models a connection's server has).
+ * GET /api/settings, PUT /api/settings, POST /api/connections/check (the models a connection's server has),
+ * the skills: GET /api/skills/<name>, PUT /api/skills/place, POST /api/skills/install, POST /api/skills/<name>/update.
  * skills: server/skills.js; memoryNow: server/memory.js; makeConnection(connection): a provider for it.
  */
 export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) {
+  const setPlace = (place) => settings.save({ ...settings.get(), skillsFrom: place });
+  const skillList = () => skills.list().map(({ name, title, description }) => ({ name, title, description }));
   return async (req, pathname, body) => {
     if (pathname === '/api/settings' && req.method === 'GET') {
       return { status: 200, body: {
         settings: settings.get(),
-        skills: skills.list().map(({ name, title, version, description, output, source }) => ({ name, title, version, description, output, source })),
-        // The registers as the files have them, to show next to the changes and to go back to.
-        registerFiles: skills.fileRegisters(),
+        skills: skillList(),
+        skillPlaces: skillPlaces(skills, settings.get().skillsFrom),
         memory: await memoryNow(),
       } };
     }
+    if (pathname === '/api/skills/place' && req.method === 'PUT') {
+      const place = (await body())?.place;
+      if (!PLACES.includes(place) || (place !== 'app' && !skills.available(place))) return { status: 400, body: { error: 'place' } };
+      setPlace(place);
+      return { status: 200, body: { skills: skillList(), skillPlaces: skillPlaces(skills, place) } };
+    }
+    // Copies the app's skills into Claude Code or Hermes (only those missing there) and reads skills from there.
+    if (pathname === '/api/skills/install' && req.method === 'POST') {
+      const place = (await body())?.place;
+      if (place === 'app' || !PLACES.includes(place) || !skills.available(place)) return { status: 400, body: { error: 'place' } };
+      const r = skills.install(place);
+      setPlace(place);
+      return { status: 200, body: { ...r, skills: skillList(), skillPlaces: skillPlaces(skills, place) } };
+    }
+    const u = pathname.match(/^\/api\/skills\/([a-z0-9-]{1,64})\/update$/);
+    if (u && req.method === 'POST') {
+      if (!skills.update(u[1])) return { status: 409, body: { error: 'nothing' } };
+      return { status: 200, body: { ok: true } };
+    }
     if (pathname === '/api/settings' && req.method === 'PUT') {
-      const r = checkSettings((await body())?.settings, { skillNames: skills.list().map((s) => s.name) });
+      const localIds = settings.get().connections.filter((c) => c.kind === 'local').map((c) => c.id);
+      const r = checkSettings((await body())?.settings, { skillNames: skills.list().map((s) => s.name), localIds });
       if (r.error) return { status: 400, body: r };
       settings.save(r.settings);
       return { status: 200, body: { settings: r.settings } };
@@ -140,7 +173,11 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
     if (k && req.method === 'GET') {
       const skill = skills.get(k[1]);
       if (!skill) return { status: 404, body: { error: 'not_found' } };
-      return { status: 200, body: { skill: { name: skill.name, title: skill.title, version: skill.version, output: skill.output, source: skill.source, system: skill.system, prompts: skill.prompts } } };
+      return { status: 200, body: { skill: {
+        name: skill.name, title: skill.title, output: skill.output, system: skill.system, prompts: skill.prompts, register: skill.register,
+        // The folder only when it is outside the app; why the environment's copy was passed over, when it was.
+        dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null, canUpdate: skills.canUpdate(skill.name),
+      } } };
     }
     if (pathname === '/api/connections/check' && req.method === 'POST') {
       const c = (await body())?.connection;
