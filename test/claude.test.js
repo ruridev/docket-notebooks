@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createClaude } from '../server/providers/claude.js';
+import { createClaude, recordFolderOf, CLAUDE_WORK_DIR } from '../server/providers/claude.js';
 import { ROOT } from './helpers.js';
 
 const BIN = path.join(ROOT, 'test', 'fake-claude.js');
@@ -16,39 +16,79 @@ const withEnv = async (env, fn) => {
   try { return await fn(); } finally { for (const k of Object.keys(env)) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } }
 };
 
-test('a call runs the CLI without tools, MCP servers or project settings, with the instructions as a file and the text on stdin', async () => {
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-')), 'log.jsonl');
-  const r = await withEnv({ FAKE_CLAUDE_LOG: log }, () => createClaude({ bin: BIN }, { model: 'sonnet', effort: 'high' }).call(callArgs));
+const workDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-work-'));
+const seenIn = (log) => JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').pop());
+const logFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-')), 'log.jsonl');
+const SKILL_DIR = path.join(ROOT, 'skills', 'docket-notebooks-study-notes');
+const skill = { name: 'docket-notebooks-study-notes', from: 'app', dir: SKILL_DIR };
+
+test('a summary calls its skill as /name in the app’s own folder, without tools, MCP servers or the user’s settings', async () => {
+  const log = logFile();
+  const work = workDir();
+  const r = await withEnv({ FAKE_CLAUDE_LOG: log }, () => createClaude({ bin: BIN }, { model: 'sonnet', effort: 'high' }, { workDir: work }).call({ ...callArgs, skill }));
   assert.deepEqual(r.json.lead, ['From claude.']);
   assert.equal(r.model, 'sonnet');
   assert.deepEqual(r.usage, { input: 100, output: 20 });
-  const seen = JSON.parse(fs.readFileSync(log, 'utf8').trim());
+  const seen = seenIn(log);
   const at = (flag) => seen.args[seen.args.indexOf(flag) + 1];
-  assert.equal(seen.stdin, 'The book text.');
-  assert.equal(seen.system, 'You write notes.');
+  assert.equal(seen.stdin, '/docket-notebooks-study-notes The book text.');
+  assert.equal(seen.system, null);
+  assert.ok(!seen.stdin.includes('You write notes.'));
   assert.equal(at('--tools'), '');
   assert.deepEqual(JSON.parse(at('--json-schema')), SCHEMA);
   assert.equal(at('--model'), 'sonnet');
   assert.equal(at('--effort'), 'high');
-  for (const flag of ['-p', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']) assert.ok(seen.args.includes(flag), flag);
-  assert.equal(at('--setting-sources'), 'user');
-  // It ran in an empty folder of its own, removed afterwards.
-  assert.ok(!fs.existsSync(seen.cwd));
+  assert.equal(at('--setting-sources'), 'project');
+  assert.ok(JSON.parse(at('--settings')).cleanupPeriodDays >= 3650);
+  assert.ok(seen.args.includes('--strict-mcp-config'));
+  for (const flag of ['--no-session-persistence', '--disable-slash-commands', '--system-prompt-file']) assert.ok(!seen.args.includes(flag), flag);
+  assert.equal(seen.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1');
+  // The CLI ran in the app's folder, which stays, with the skill Claude Code reads there.
+  assert.equal(fs.realpathSync(seen.cwd), fs.realpathSync(work));
+  assert.equal(fs.readFileSync(path.join(work, '.claude', 'skills', skill.name, 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8'));
 });
 
-test('no model or effort given leaves them to the CLI', async () => {
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-')), 'log.jsonl');
-  await withEnv({ FAKE_CLAUDE_LOG: log }, () => createClaude({ bin: BIN }).call(callArgs));
-  const seen = JSON.parse(fs.readFileSync(log, 'utf8').trim());
+test('the copy of a skill in the folder follows the skill that was read', async () => {
+  const work = workDir();
+  const own = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-skill-')), skill.name);
+  fs.mkdirSync(own);
+  fs.writeFileSync(path.join(own, 'SKILL.md'), 'first');
+  const claude = createClaude({ bin: BIN }, {}, { workDir: work });
+  const copy = path.join(work, '.claude', 'skills', skill.name, 'SKILL.md');
+  await claude.call({ ...callArgs, skill: { ...skill, dir: own } });
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'first');
+  fs.writeFileSync(path.join(own, 'SKILL.md'), 'second');
+  await claude.call({ ...callArgs, skill: { ...skill, dir: own } });
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'second');
+  assert.deepEqual(fs.readdirSync(path.dirname(copy)), ['SKILL.md']);
+});
+
+test('a call without a skill sends its instructions as a file, with slash commands off, and still keeps its record', async () => {
+  const log = logFile();
+  const work = workDir();
+  await withEnv({ FAKE_CLAUDE_LOG: log }, () => createClaude({ bin: BIN }, {}, { workDir: work }).call(callArgs));
+  const seen = seenIn(log);
+  assert.equal(seen.stdin, 'The book text.');
+  assert.equal(seen.system, 'You write notes.');
+  assert.ok(seen.args.includes('--disable-slash-commands'));
+  assert.ok(!seen.args.includes('--no-session-persistence'));
   assert.ok(!seen.args.includes('--model') && !seen.args.includes('--effort'));
+  assert.equal(fs.realpathSync(seen.cwd), fs.realpathSync(work));
+  // The instructions' file goes once the run is over.
+  assert.ok(!fs.existsSync(seen.systemFile));
+});
+
+test('records gather in one Claude Code project folder named after the app’s folder', () => {
+  assert.equal(recordFolderOf(path.resolve('/tmp/docket notebooks/data/claude-cwd')), path.resolve('/tmp/docket notebooks/data/claude-cwd').replace(/[^a-zA-Z0-9]/g, '-'));
+  assert.equal(path.basename(CLAUDE_WORK_DIR), 'claude-cwd');
 });
 
 test('errors: a missing CLI or no sign-in wait, a slow or shapeless answer is tried again', async () => {
   const kindOf = (p) => p.then(() => null, (e) => [e.kind, e.code]);
   assert.deepEqual(await kindOf(createClaude({ bin: path.join(os.tmpdir(), 'no-such-claude-here') }).check()), ['infra', 'cli_missing']);
-  assert.deepEqual(await withEnv({ FAKE_CLAUDE: 'login' }, () => kindOf(createClaude({ bin: BIN }).call(callArgs))), ['infra', 'signed_out']);
-  assert.deepEqual(await withEnv({ FAKE_CLAUDE: 'plain' }, () => kindOf(createClaude({ bin: BIN }).call(callArgs))), ['transient', 'bad_output']);
-  assert.deepEqual(await withEnv({ FAKE_CLAUDE: 'slow' }, () => kindOf(createClaude({ bin: BIN }).call({ ...callArgs, timeoutMs: 300 }))), ['transient', 'timeout']);
+  assert.deepEqual(await withEnv({ FAKE_CLAUDE: 'login' }, () => kindOf(createClaude({ bin: BIN }, {}, { workDir: workDir() }).call(callArgs))), ['infra', 'signed_out']);
+  assert.deepEqual(await withEnv({ FAKE_CLAUDE: 'plain' }, () => kindOf(createClaude({ bin: BIN }, {}, { workDir: workDir() }).call(callArgs))), ['transient', 'bad_output']);
+  assert.deepEqual(await withEnv({ FAKE_CLAUDE: 'slow' }, () => kindOf(createClaude({ bin: BIN }, {}, { workDir: workDir() }).call({ ...callArgs, timeoutMs: 300 }))), ['transient', 'timeout']);
 });
 
 test('the CLI is checked once a minute at most, and its models are the aliases it takes', async () => {

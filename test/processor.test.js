@@ -428,16 +428,16 @@ test('the book summary also gives the book title in the summary language, shown 
   assert.equal(app.runs.describe(book).localTitle, 'Local Book');
 });
 
-test('a skill that lives in Hermes is named to the provider, and a skill of the app is not', async () => {
+test('the provider is told which skill writes the notes and where it was read from', async () => {
   const skillsSeen = [];
   const fake = createFake();
-  const provider = { ...fake, async call(c) { skillsSeen.push(c.skill); return fake.call(c); } };
+  const provider = { ...fake, async call(c) { skillsSeen.push(`${c.skill.name}@${c.skill.from}:${fs.existsSync(path.join(c.skill.dir, 'SKILL.md'))}`); return fake.call(c); } };
   const hermes = tmp('hermes');
   const inHermes = new Skills({ appDir: path.join(ROOT, 'skills'), places: { hermes }, where: () => 'hermes' });
   inHermes.install('hermes');
   await runAll(await setup({ provider, skillsOpts: { places: { hermes }, where: () => 'hermes' } }));
-  assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes']);
+  assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes@hermes:true']);
   skillsSeen.length = 0;
   await runAll(await setup({ provider }));
-  assert.deepEqual([...new Set(skillsSeen)], [null]);
+  assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes@app:true']);
 });

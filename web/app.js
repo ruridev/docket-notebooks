@@ -485,6 +485,9 @@ function connectionsPane() {
       ${row(tr('f_kind'), `<select data-c="kind">${c.kind === 'local' ? `<option value="local" selected disabled>${esc(tr('kind_local'))}</option>` : ''}${opt('hermes', tr('kind_hermes'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
       ${c.kind === 'local' ? row('', `<p class="note err">${esc(tr('conn_local_retired'))}</p>`) : `
       ${row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="${esc(c.kind)}" spellcheck="false">`)}
+      <div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${c.kind === 'hermes'
+        ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.hermes || '')}" spellcheck="false"><span class="help">${esc(tr('runs_hermes'))}</span>`
+        : `<span class="mono path">${esc(sd.records?.claude || '')}</span><span class="help">${esc(tr('runs_claude'))}</span>`}</span></div>
       ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}`}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }

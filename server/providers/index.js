@@ -3,7 +3,8 @@
 //   check()             throws a ProviderError when it can't be called right now
 //   countTokens(text)   a token count, or null when the provider can't count (an estimate is used)
 //   call({ system, user, schema, skill, maxTokens, timeoutMs, signal }) -> { json, raw, model, usage: { input, output } }
-//                       skill: the name of a skill the provider's own agent has (only Hermes uses it), else null
+//                       skill: { name, from, dir } of the skill writing a summary, else null; an agent calls it
+//                       by name (/name) where it can, and keeps a record of every call
 // Errors are sorted the way the processor treats them:
 //   infra      the server or the CLI is not there (not counted as a try; the processor waits)
 //   transient  a timeout, a server error, an answer in the wrong shape (counted, tried again later)

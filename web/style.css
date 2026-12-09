@@ -140,6 +140,8 @@ dl.about dd { margin: 0; }
 .att pre { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: 12px/1.5 var(--mono); }
 .field textarea, .reg-cell textarea { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .form-row.top { align-items: start; }
+.form-row .stack { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.form-row .stack .path { font-size: 13px; overflow-wrap: anywhere; }
 .sk-file { width: 100%; }
 .sk-file summary { cursor: pointer; font-size: 13px; padding: 4px 0; }
 .sk-file pre { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: 12px/1.5 var(--mono); margin: 4px 0 8px; }

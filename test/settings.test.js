@@ -54,6 +54,9 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.equal(got.settings.methods[0].name, 'Study');
   assert.ok(got.skills.some((k) => k.name === 'docket-notebooks-study-notes'));
   assert.ok(got.memory.totalGB > 0);
+  // Where each kind of connection keeps its run records: here, the tests' own homes.
+  assert.ok(got.records.hermes.endsWith('no-hermes/runs/docket-notebooks'));
+  assert.match(got.records.claude, /\/projects\/[^/]*-claude-cwd$/);
   assert.deepEqual((await s.call('/api/methods')).data.methods, [{ id: 'm1', name: 'Study', description: '' }]);
   const check = (await s.call('/api/connections/check', { method: 'POST', body: { connection: settings.connections[0] } })).data;
   assert.deepEqual(check.models, []);
@@ -81,6 +84,15 @@ test('a Claude Code connection is kept with its command', () => {
   assert.deepEqual(r.connections[0], { id: 'c2', kind: 'claude', name: 'Claude', bin: 'claude' });
   assert.equal(r.methods[0].effort, 'high');
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C' }], methods: [{ id: 'm', name: 'M', connection: 'c2', effort: 'on', skill: 'docket-notebooks-study-notes' }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings.methods[0].effort, '');
+});
+
+test('a Hermes connection may name its run records folder, as a full path or under ~/', () => {
+  const runsOf = (runsDir) => checkSettings({ connections: [{ ...conn, runsDir }] });
+  assert.equal(runsOf('').settings.connections[0].runsDir, undefined);
+  assert.equal(runsOf('~/hermes-runs').settings.connections[0].runsDir, '~/hermes-runs');
+  assert.equal(runsOf(path.resolve('/tmp/hermes-runs')).settings.connections[0].runsDir, path.resolve('/tmp/hermes-runs'));
+  assert.deepEqual(runsOf('hermes-runs'), { error: 'runs_dir', at: 0 });
+  assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', runsDir: '/tmp/x' }] }).settings.connections[0].runsDir, undefined);
 });
 
 test('the settings page puts the skills into Claude Code only when asked, and reads them from there', async () => {

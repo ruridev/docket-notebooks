@@ -153,7 +153,7 @@ export class Processor {
       // long one finishes instead of being cut off and written again from the start.
       const room = book.method.contextTokens - estimateTokens(call.system + call.user) - 512;
       const maxTokens = unit.kind === 'combine' || unit.kind === 'book' ? Math.max(base, Math.min(base * 2, room)) : base;
-      const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, skill: skill.from === 'hermes' ? skill.name : null, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
+      const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, skill: { name: skill.name, from: skill.from, dir: skill.dir }, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
       const data = OUTPUTS[call.output].check(answer.json);
       if (!data) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: answer.raw, model: answer.model });
       if (!inLanguage(call.output, data, book.method.language)) throw Object.assign(new ProviderError('transient', 'wrong_language'), { raw: answer.raw, model: answer.model });

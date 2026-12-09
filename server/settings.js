@@ -1,6 +1,7 @@
 // The settings page's data, in data/settings.json:
-//   connections  where summaries are written: { id, kind: 'hermes', name, bin } (Hermes Agent, which reaches
-//                the local models) or { id, kind: 'claude', name, bin } (Claude Code); the command, found on
+//   connections  where summaries are written: { id, kind: 'hermes', name, bin, runsDir } (Hermes Agent, which
+//                reaches the local models; runsDir: where each run's record goes, '' for <Hermes home>/runs/
+//                docket-notebooks) or { id, kind: 'claude', name, bin } (Claude Code); the command, found on
 //                PATH when left out. A connection of the old 'local' kind (a model server called directly)
 //                is kept as it was until it is switched; it can't be called.
 //   methods      summary methods: { id, name, description, connection, model, effort, skill, language,
@@ -17,6 +18,9 @@ import { readJson, writeJson } from './store.js';
 import { HERMES_EFFORTS } from './providers/hermes.js';
 import { CLAUDE_EFFORTS } from './providers/claude.js';
 import { PLACES } from './skills.js';
+import { CLAUDE_WORK_DIR, recordFolderOf } from './providers/claude.js';
+import { hermesRunsDir } from './providers/hermes.js';
+import { agentHomes } from './paths.js';
 
 export const DEFAULTS = {
   connections: [],
@@ -50,6 +54,11 @@ export function checkSettings(input, { skillNames = [], localIds = [] } = {}) {
     // Kept as it was, to be switched by hand.
     if (kind === 'local') Object.assign(conn, { baseUrl: str(c.baseUrl, 300), checkLoaded: c.checkLoaded !== false, jsonSchema: c.jsonSchema !== false });
     else conn.bin = str(c.bin, 500) || kind;
+    const runsDir = kind === 'hermes' ? str(c.runsDir, 500) : '';
+    if (runsDir) {
+      if (!path.isAbsolute(runsDir) && !/^~(?=$|[\\/])/.test(runsDir)) return { error: 'runs_dir', at: i };
+      conn.runsDir = runsDir;
+    }
     out.connections.push(conn);
   }
   const ids = new Set(out.connections.map((c) => c.id));
@@ -125,6 +134,11 @@ function skillPlaces(skills, where) {
   return { where, places };
 }
 
+/** Where each kind of connection keeps its run records, as the settings page shows them. */
+function recordPlaces() {
+  return { claude: shownPath(path.join(agentHomes().claude, 'projects', recordFolderOf(CLAUDE_WORK_DIR))), hermes: shownPath(hermesRunsDir('')) };
+}
+
 /**
  * GET /api/settings, PUT /api/settings, POST /api/connections/check (the models a connection's server has),
  * the skills: GET /api/skills/<name>, PUT /api/skills/place, POST /api/skills/install, POST /api/skills/<name>/update.
@@ -139,6 +153,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
         settings: settings.get(),
         skills: skillList(),
         skillPlaces: skillPlaces(skills, settings.get().skillsFrom),
+        records: recordPlaces(),
         memory: await memoryNow(),
       } };
     }

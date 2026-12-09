@@ -47,9 +47,22 @@ To update, stop docket-notebooks, run `git pull`, `npm install` and start it aga
 
 Before each call through Hermes Agent, which runs a model on this PC, docket-notebooks checks the free memory against **Settings › Memory** (least free memory, most memory in use). When there is too little it waits, checks again later, and the book shows why it is waiting. A call that has started is never stopped. The check does not apply to Claude Code, and it does not look at graphics card memory. docket-notebooks never loads or unloads a model itself.
 
+## Calls through Claude Code
+
+Each call runs `claude -p` once, with no tools, in the app's own folder `data/claude-cwd`. A summary calls its skill as `/<name>` with the level's prompt after it; the skill's `SKILL.md` is copied into that folder's `.claude/skills/` first, so Claude Code uses the copy the app read. Your Claude Code settings and `CLAUDE.md` files are not loaded. The answer is held to the output's JSON schema.
+
 ## Calls through Hermes Agent
 
-Each call runs `hermes chat` once, quietly, with only Hermes' skills tools, in an empty folder, with the prompt on stdin. A skill that is in Hermes (see [skills](skills.md#where-skills-are-read-from)) is called as `/<name>`, so Hermes follows its own copy and its history shows the use; any other skill's instructions are sent in the prompt. Hermes can't hold an answer to a JSON schema, so the schema is asked for in the prompt and the JSON object is taken out of the answer. An answer without one is tried again like any answer in the wrong shape.
+Each call runs `hermes chat --format stream-json` once, quietly, with only Hermes' skills tools, in an empty folder, with the prompt on stdin. A skill that is in Hermes (see [skills](skills.md#where-skills-are-read-from)) is called as `/<name>`, so Hermes follows its own copy and its history shows the use; any other skill's instructions are sent in the prompt. Hermes can't hold an answer to a JSON schema, so the schema is asked for in the prompt and the JSON object is taken out of the answer. An answer without one is tried again like any answer in the wrong shape.
+
+## Run records
+
+Every model run leaves a record, so you can see what a skill was given and what it wrote, and improve the skill from that:
+
+- **Claude Code** keeps its usual session file for each run. All of them are in one folder, `~/.claude/projects/<path of data/claude-cwd, with - for / and other signs>/`, and each starts with the skill called as `/<name>`, so tools that count skill use from Claude Code's sessions count these.
+- **Hermes Agent**: each run is one JSONL file in `<Hermes home>/runs/docket-notebooks/`, written as the run goes: a first line with the prompt (`{"type":"query"}`), then Hermes' `stream-json` events, ending with the `result`. Pick another folder for a connection in **Settings › Connections**.
+
+docket-notebooks never deletes a record; delete them yourself when you no longer need them. Claude Code itself removes sessions older than `cleanupPeriodDays` in its settings (30 days unless set) when you use it; raise that to keep them longer. If the Hermes records folder can't be written, the book waits as it does for a missing command.
 
 A connection made before Hermes was supported called a local model server directly. Such a connection is kept as it was, but it can't be used: the settings page asks you to switch its kind to **Hermes Agent**. Summary methods and books that use it follow the switch.
 
@@ -57,7 +70,7 @@ A connection made before Hermes was supported called a local model server direct
 
 **Port 4630 is already in use.** Start with `npm start -- --port=4730`.
 
-**A book waits for the server.** The `hermes` or `claude` command is missing, or Claude Code is not signed in. Waiting does not count as a failed try; it checks again after 1 minute, then 2, 4, up to 30.
+**A book waits for the server.** The `hermes` or `claude` command is missing, Claude Code is not signed in, or a run's record can't be written (the Hermes records folder, or `data/claude-cwd`). Waiting does not count as a failed try; it checks again after 1 minute, then 2, 4, up to 30.
 
 **A part keeps failing.** Open it and press **Attempts** to see each try and the raw answer. Timeouts and answers in the wrong shape are tried again after 2 and 10 minutes, then left as failed; press **Try again** after fixing the cause (for a long part, a larger context limit or time limit in the summary method).
 
