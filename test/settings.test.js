@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { checkSettings, DEFAULTS } from '../server/settings.js';
 import { memoryWait } from '../server/memory.js';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { startServer, tmpDir, ROOT } from './helpers.js';
 
@@ -72,7 +73,7 @@ test('where skills are read from is one of the app, Claude Code and Hermes', () 
 
 test('a skill can be read from the settings page, and only a skill by its name', async () => {
   const { skill } = (await s.call('/api/skills/docket-notebooks-study-notes')).data;
-  assert.deepEqual([skill.dir, skill.problem, skill.canUpdate], [null, null, false]);
+  assert.deepEqual([skill.dir, skill.problem], [null, null]);
   assert.ok(skill.register.ko);
   assert.deepEqual(Object.keys(skill.prompts), ['section', 'chunk', 'combine', 'book']);
   assert.equal((await s.call('/api/skills/nope')).status, 404);
@@ -95,20 +96,49 @@ test('a Hermes connection may name its run records folder, as a full path or und
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', runsDir: '/tmp/x' }] }).settings.connections[0].runsDir, undefined);
 });
 
-test('the settings page puts the skills into Claude Code only when asked, and reads them from there', async () => {
+test('the settings page copies a skill to customise, and installs into OpenCode only when asked', async () => {
   const claude = tmpDir('claude');
-  const app = await startServer({ env: { DOCKET_NOTEBOOKS_CLAUDE_DIR: claude } });
+  const opencode = tmpDir('opencode');
+  const app = await startServer({ env: { DOCKET_NOTEBOOKS_CLAUDE_DIR: claude, DOCKET_NOTEBOOKS_OPENCODE_CONFIG: opencode } });
   try {
-    const places = (await app.call('/api/settings')).data.skillPlaces;
-    assert.equal(places.where, 'app');
-    assert.deepEqual([places.places.claude.available, places.places.claude.missing.length, places.places.hermes.available], [true, 4, false]);
+    const got = (await app.call('/api/settings')).data;
+    assert.equal(got.skillPlaces.where, 'app');
+    assert.deepEqual([got.skillPlaces.places.claude.available, got.skillPlaces.places.hermes.available], [true, false]);
+    assert.deepEqual([got.installs.opencode.available, got.installs.opencode.skills.map((s) => s.state), got.installs.hermes.available], [true, ['missing', 'missing', 'missing', 'missing'], false]);
+    assert.ok(!fs.existsSync(path.join(opencode, 'skills')));
     assert.ok(!fs.existsSync(path.join(claude, 'skills')));
     assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'hermes' } })).status, 400);
-    const put = (await app.call('/api/skills/install', { method: 'POST', body: { place: 'claude' } })).data;
-    assert.deepEqual([put.installed.length, put.kept, put.skillPlaces.where, put.skillPlaces.places.claude.missing], [4, [], 'claude', []]);
-    const { skill } = (await app.call('/api/skills/docket-notebooks-study-notes')).data;
-    assert.match(skill.dir, /skills\/docket-notebooks-study-notes$/);
-    assert.equal((await app.call('/api/settings')).data.settings.skillsFrom, 'claude');
-    assert.equal((await app.call('/api/skills/docket-notebooks-study-notes/update', { method: 'POST', body: {} })).status, 409);
+    assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'hermes' } })).status, 400);
+    assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'claude' } })).status, 400);
+    const put = (await app.call('/api/skills/install', { method: 'POST', body: { target: 'opencode' } })).data;
+    assert.deepEqual([put.installed.length, put.installs.opencode.skills.every((s) => s.state === 'current')], [4, true]);
+    assert.ok(fs.existsSync(path.join(opencode, 'skills', 'docket-notebooks-study-notes', 'SKILL.md')));
+    assert.equal((await app.call('/api/skills/install-as', { method: 'POST', body: { target: 'opencode', name: 'docket-notebooks-study-notes' } })).status, 409);
+
+    assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'claude' } })).data.skillPlaces.own.endsWith(`${path.basename(claude)}/skills`), true);
+    const copied = (await app.call('/api/skills/docket-notebooks-study-notes/copy', { method: 'POST', body: { as: 'my-notes' } })).data;
+    assert.equal(copied.name, 'my-notes');
+    assert.ok(copied.skills.some((k) => k.name === 'my-notes'));
+    const { skill } = (await app.call('/api/skills/my-notes')).data;
+    assert.match(skill.dir, /skills\/my-notes$/);
+    assert.equal((await app.call('/api/skills/docket-notebooks-study-notes/copy', { method: 'POST', body: { as: 'my-notes' } })).data.error, 'taken');
+    assert.equal((await app.call('/api/skills/docket-notebooks-study-notes/copy', { method: 'POST', body: { as: 'Bad Name' } })).data.error, 'name');
+    assert.equal((await app.call('/api/skills/nope/copy', { method: 'POST', body: { as: 'x' } })).status, 404);
+  } finally { app.stop(); }
+});
+
+test('the settings page says whether Claude Code has the plugin, and asks again when told to', async () => {
+  const plugin = tmpDir('plugin');
+  fs.cpSync(path.join(ROOT, 'skills'), path.join(plugin, 'skills'), { recursive: true });
+  const env = { FAKE_CLAUDE_PLUGIN: plugin };
+  const app = await startServer({ env });
+  try {
+    const conns = { connections: [{ id: 'c1', kind: 'claude', name: 'Claude', bin: path.join(ROOT, 'test', 'fake-claude.js') }] };
+    await app.call('/api/settings', { method: 'PUT', body: { settings: conns } });
+    const first = (await app.call('/api/skills/plugin', { method: 'POST', body: {} })).data.plugin;
+    assert.deepEqual([first.state, first.version], ['on', '0.1.0']);
+    assert.equal(first.marketplace, ROOT.split(path.sep).join('/').replace(os.homedir().split(path.sep).join('/'), '~'));
+    fs.appendFileSync(path.join(plugin, 'skills', 'overview', 'SKILL.md'), '\nOlder words.');
+    assert.equal((await app.call('/api/skills/plugin', { method: 'POST', body: { fresh: true } })).data.plugin.state, 'old');
   } finally { app.stop(); }
 });

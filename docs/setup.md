@@ -49,7 +49,7 @@ Before each call through Hermes Agent, which runs a model on this PC, docket-not
 
 ## Calls through Claude Code
 
-Each call runs `claude -p` once, with no tools, in the app's own folder `data/claude-cwd`. A summary calls its skill as `/<name>` with the level's prompt after it; the skill's `SKILL.md` is copied into that folder's `.claude/skills/` first, so Claude Code uses the copy the app read. Your Claude Code settings and `CLAUDE.md` files are not loaded. The answer is held to the output's JSON schema.
+Each call runs `claude -p` once, with no tools, in the app's own folder `data/claude-cwd`. Your Claude Code settings apply (how it reaches the model, plugins), but `CLAUDE.md` files are not loaded. A summary calls its skill as `/<name>` with the level's prompt after it. A skill read from Claude Code's skills folder is called there; any other skill's `SKILL.md` is copied into `data/claude-cwd/.claude/skills/` first. A skill of the same name in `~/.claude/skills/` wins over that copy. The answer is held to the output's JSON schema.
 
 ## Calls through Hermes Agent
 

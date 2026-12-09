@@ -1,5 +1,5 @@
 ---
-name: docket-notebooks-term-notes
+name: term-notes
 description: Detailed notes for a field that is new to you, with every term and idea the text assumes explained.
 disable-model-invocation: true
 metadata:

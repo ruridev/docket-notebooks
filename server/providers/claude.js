@@ -1,10 +1,14 @@
 // Claude Code on this PC (claude -p). Each call runs the CLI once with no tools and no MCP servers, and the
 // answer is held to the output's JSON schema. Every call keeps Claude Code's own session record: all of them
 // run in one folder of the app's (data/claude-cwd), so they gather in one folder under ~/.claude/projects.
+//   - The user's Claude Code settings apply (how it reaches the model: Anthropic, Bedrock or Vertex, env,
+//     apiKeyHelper; plugins), and the folder's own; CLAUDE.md files don't: the notes follow the skill alone.
 //   - A summary calls its skill the way a person would, as /name with the level's prompt after it, so the
-//     record shows which skill wrote it. The skill's SKILL.md is copied into the folder's .claude/skills
-//     first: Claude Code reads it there and nowhere else (only that folder's settings are loaded, not the
-//     user's, and no CLAUDE.md files), so it is the copy the app read.
+//     record shows which skill wrote it. One of the app's skills is called from the docket-notebooks plugin
+//     (/docket-notebooks:<name>) when the user has installed it and its copy says the same as the app's. A skill
+//     read from Claude Code's skills folder is called there; any other (the app's without the plugin,
+//     data/skills, Hermes') has its SKILL.md copied into the folder's .claude/skills first. A skill of the same
+//     name in the user's folder would win over that copy.
 //   - A call without a skill (reading a contents page) sends its instructions as the system prompt, from a
 //     file (command lines are limited to 32,767 characters on Windows), with slash commands off.
 //   - Records are never removed here; the session cleanup Claude Code runs at start is held off for these runs.
@@ -17,6 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProviderError } from './error.js';
 import { DATA_DIR } from '../paths.js';
+import { renamed } from '../skills.js';
+import { claudePlugin, sameSkill, PLUGIN } from '../plugin.js';
 
 export const CLAUDE_EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max'];
 // Model aliases the CLI takes; a full model id works too.
@@ -33,9 +39,9 @@ export const CLAUDE_WORK_DIR = path.join(DATA_DIR, 'claude-cwd');
 /** Where Claude Code keeps the sessions of a folder: ~/.claude/projects/<the path with each other character as ->. */
 export const recordFolderOf = (dir) => path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-');
 
-/** Copies a skill's SKILL.md into the folder's .claude/skills, when it is not there as it is. */
+/** Copies a skill's SKILL.md into the folder's .claude/skills under its name in the app, when it is not there as it is. */
 function placeSkill(workDir, skill) {
-  const src = fs.readFileSync(path.join(skill.dir, 'SKILL.md'));
+  const src = Buffer.from(renamed(fs.readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8'), skill.name));
   const dir = path.join(workDir, '.claude', 'skills', skill.name);
   const file = path.join(dir, 'SKILL.md');
   try { if (fs.readFileSync(file).equals(src)) return; } catch { /* not there yet */ }
@@ -82,18 +88,28 @@ export function createClaude(connection, { model = '', effort = '' } = {}, { wor
     return MODELS.map((id) => ({ id, aliases: [], loaded: true, context: CONTEXT }));
   }
 
-  /** skill: { name, dir } of the skill that writes a summary, or null. */
-  function call({ system, user, schema, skill = null, timeoutMs, signal }) {
+  /** How a skill is called: /docket-notebooks:<name> from the plugin, else /<name> (copied into the folder unless it is Claude Code's). */
+  async function commandFor(skill) {
+    if (skill.from === 'app' && skill.plugin) {
+      const plugin = await claudePlugin(bin);
+      if (plugin?.enabled && plugin.dir && sameSkill(plugin.dir, skill)) return { command: `${PLUGIN}:${skill.plugin}`, place: false };
+    }
+    return { command: skill.name, place: skill.from !== 'claude' };
+  }
+
+  /** skill: { name, from, dir, plugin? } of the skill that writes a summary, or null. */
+  async function call({ system, user, schema, skill = null, timeoutMs, signal }) {
     const cwd = workDir;
+    const how = skill ? await commandFor(skill) : null;
     let prompt = user;
     let systemDir = null;
     const args = ['-p', '--output-format', 'json', '--tools', '', '--json-schema', JSON.stringify(schema),
-      '--strict-mcp-config', '--setting-sources', 'project', '--settings', KEEP_RECORDS];
+      '--strict-mcp-config', '--setting-sources', 'user,project', '--settings', KEEP_RECORDS];
     try {
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
       if (skill) {
-        placeSkill(cwd, skill);
-        prompt = `/${skill.name} ${user}`;
+        if (how.place) placeSkill(cwd, skill);
+        prompt = `/${how.command} ${user}`;
         args.push('--system-prompt', SKILL_SYSTEM);
       } else {
         systemDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-'));
@@ -102,7 +118,7 @@ export function createClaude(connection, { model = '', effort = '' } = {}, { wor
         args.push('--system-prompt-file', systemFile, '--disable-slash-commands');
       }
     } catch (e) {
-      return Promise.reject(new ProviderError('infra', 'work_dir', e.code || 'unwritable'));
+      throw new ProviderError('infra', 'work_dir', e.code || 'unwritable');
     }
     args.push(...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []));
     return new Promise((resolve, reject) => {

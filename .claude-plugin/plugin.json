@@ -1,0 +1,9 @@
+{
+  "name": "docket-notebooks",
+  "version": "0.1.0",
+  "description": "The summary skills of docket-notebooks: notes of a book, part by part, in four styles.",
+  "author": { "name": "ruridev" },
+  "repository": "https://github.com/ruridev/docket-notebooks",
+  "license": "MIT",
+  "skills": "./skills/"
+}

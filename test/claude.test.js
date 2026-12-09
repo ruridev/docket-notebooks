@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClaude, recordFolderOf, CLAUDE_WORK_DIR } from '../server/providers/claude.js';
 import { ROOT } from './helpers.js';
+import { forgetPlugin } from '../server/plugin.js';
+import { renamed } from '../server/skills.js';
 
 const BIN = path.join(ROOT, 'test', 'fake-claude.js');
 const SCHEMA = { type: 'object', properties: { lead: { type: 'array' } }, required: ['lead'] };
@@ -19,10 +21,10 @@ const withEnv = async (env, fn) => {
 const workDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-work-'));
 const seenIn = (log) => JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').pop());
 const logFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-claude-')), 'log.jsonl');
-const SKILL_DIR = path.join(ROOT, 'skills', 'docket-notebooks-study-notes');
-const skill = { name: 'docket-notebooks-study-notes', from: 'app', dir: SKILL_DIR };
+const SKILL_DIR = path.join(ROOT, 'skills', 'study-notes');
+const skill = { name: 'docket-notebooks-study-notes', from: 'app', dir: SKILL_DIR, plugin: 'study-notes' };
 
-test('a summary calls its skill as /name in the app’s own folder, without tools, MCP servers or the user’s settings', async () => {
+test('a summary calls its skill as /name in the app’s own folder, with the user’s settings but without tools, MCP servers or CLAUDE.md files', async () => {
   const log = logFile();
   const work = workDir();
   const r = await withEnv({ FAKE_CLAUDE_LOG: log }, () => createClaude({ bin: BIN }, { model: 'sonnet', effort: 'high' }, { workDir: work }).call({ ...callArgs, skill }));
@@ -38,14 +40,42 @@ test('a summary calls its skill as /name in the app’s own folder, without tool
   assert.deepEqual(JSON.parse(at('--json-schema')), SCHEMA);
   assert.equal(at('--model'), 'sonnet');
   assert.equal(at('--effort'), 'high');
-  assert.equal(at('--setting-sources'), 'project');
+  assert.equal(at('--setting-sources'), 'user,project');
   assert.ok(JSON.parse(at('--settings')).cleanupPeriodDays >= 3650);
   assert.ok(seen.args.includes('--strict-mcp-config'));
   for (const flag of ['--no-session-persistence', '--disable-slash-commands', '--system-prompt-file']) assert.ok(!seen.args.includes(flag), flag);
   assert.equal(seen.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1');
   // The CLI ran in the app's folder, which stays, with the skill Claude Code reads there.
   assert.equal(fs.realpathSync(seen.cwd), fs.realpathSync(work));
-  assert.equal(fs.readFileSync(path.join(work, '.claude', 'skills', skill.name, 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8'));
+  // The copy is named as its folder, so Claude Code calls it by that name.
+  assert.equal(fs.readFileSync(path.join(work, '.claude', 'skills', skill.name, 'SKILL.md'), 'utf8'), renamed(fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8'), skill.name));
+  assert.match(fs.readFileSync(path.join(work, '.claude', 'skills', skill.name, 'SKILL.md'), 'utf8'), /^---\r?\nname: docket-notebooks-study-notes\r?\n/);
+});
+
+test('with the docket-notebooks plugin installed, one of the app’s skills is called from it, and only while it says the same', async () => {
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-plugin-'));
+  fs.cpSync(path.join(ROOT, 'skills'), path.join(plugin, 'skills'), { recursive: true });
+  const run = async (env) => {
+    forgetPlugin();
+    const log = logFile();
+    const work = workDir();
+    await withEnv({ FAKE_CLAUDE_LOG: log, ...env }, () => createClaude({ bin: BIN }, {}, { workDir: work }).call({ ...callArgs, skill }));
+    return { stdin: seenIn(log).stdin, placed: fs.existsSync(path.join(work, '.claude', 'skills', skill.name)) };
+  };
+  try {
+    assert.deepEqual(await run({ FAKE_CLAUDE_PLUGIN: plugin }), { stdin: '/docket-notebooks:study-notes The book text.', placed: false });
+    assert.deepEqual(await run({ FAKE_CLAUDE_PLUGIN: plugin, FAKE_CLAUDE_PLUGIN_OFF: '1' }), { stdin: '/docket-notebooks-study-notes The book text.', placed: true });
+    fs.appendFileSync(path.join(plugin, 'skills', 'study-notes', 'SKILL.md'), '\nAn older rule.');
+    assert.deepEqual(await run({ FAKE_CLAUDE_PLUGIN: plugin }), { stdin: '/docket-notebooks-study-notes The book text.', placed: true });
+  } finally {
+    forgetPlugin();
+  }
+});
+
+test('a skill in Claude Code’s own folder is called there, with no copy', async () => {
+  const work = workDir();
+  await createClaude({ bin: BIN }, {}, { workDir: work }).call({ ...callArgs, skill: { ...skill, from: 'claude' } });
+  assert.ok(!fs.existsSync(path.join(work, '.claude', 'skills', skill.name)));
 });
 
 test('the copy of a skill in the folder follows the skill that was read', async () => {
@@ -55,10 +85,10 @@ test('the copy of a skill in the folder follows the skill that was read', async 
   fs.writeFileSync(path.join(own, 'SKILL.md'), 'first');
   const claude = createClaude({ bin: BIN }, {}, { workDir: work });
   const copy = path.join(work, '.claude', 'skills', skill.name, 'SKILL.md');
-  await claude.call({ ...callArgs, skill: { ...skill, dir: own } });
+  await claude.call({ ...callArgs, skill: { ...skill, from: 'data', dir: own } });
   assert.equal(fs.readFileSync(copy, 'utf8'), 'first');
   fs.writeFileSync(path.join(own, 'SKILL.md'), 'second');
-  await claude.call({ ...callArgs, skill: { ...skill, dir: own } });
+  await claude.call({ ...callArgs, skill: { ...skill, from: 'data', dir: own } });
   assert.equal(fs.readFileSync(copy, 'utf8'), 'second');
   assert.deepEqual(fs.readdirSync(path.dirname(copy)), ['SKILL.md']);
 });

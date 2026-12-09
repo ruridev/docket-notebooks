@@ -496,9 +496,10 @@ function connectionsPane() {
 }
 
 /**
- * The skills: where they are read from (the app, Claude Code or Hermes Agent), a button to put the app's
- * skills there, and each skill opened read-only with its files. Its folder and why a copy was passed
- * over are shown only when they apply.
+ * The skills: where your own skills are (the app's data folder, Claude Code or Hermes Agent), the
+ * docket-notebooks plugin for Claude Code, buttons that install the app's skills into OpenCode and Hermes
+ * for use there, and each skill opened read-only with its files and a copy to customise. Its folder and why
+ * a copy was passed over are shown only when they apply.
  */
 function skillsPane() {
   const sp = sd.skillPlaces || { where: 'app', places: {} };
@@ -507,32 +508,75 @@ function skillsPane() {
     const here = p === 'app' || sp.places[p]?.available;
     return `<option value="${p}"${sp.where === p ? ' selected' : ''}${here ? '' : ' disabled'}>${esc(here ? placeName(p) : tr('sk_notHere', { place: placeName(p) }))}</option>`;
   }).join('');
-  const env = sp.where !== 'app' ? sp.places[sp.where] : null;
-  const missing = env?.missing?.length ? `<p class="help">${esc(tr('sk_missing', { n: env.missing.length, place: placeName(sp.where) }))}</p>
-    <div class="form-row"><label></label><span class="inline"><button class="btn" type="button" data-sk-install="${esc(sp.where)}">${esc(tr('sk_install', { place: placeName(sp.where) }))}</button><span class="help mono">${esc(env.dir)}</span></span></div>` : '';
   const done = sd.skillNote ? `<p class="help">${esc(sd.skillNote)}</p>` : '';
-  const where = `<div class="form-row"><label>${esc(tr('sk_where'))}</label><select data-skills-place>${options}</select></div>${missing}${done}`;
+  const where = `<div class="form-row"><label>${esc(tr('sk_where'))}</label><select data-skills-place>${options}</select></div>`;
   const sel = sd.sel.skill || sd.skills[0]?.name;
   const rows = `<div class="mlist">${sd.skills.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>`;
   const k = sd.skills.find((x) => x.name === sel);
   const files = sd.skillFiles?.[sel];
   if (k && files === undefined) loadSkill(sel);
   const problem = files?.problem ? `<p class="note err">${esc(tr('sk_problem', { place: placeName(sp.where), why: tr(`sk_pb_${files.problem.code}`, { file: files.problem.file || '' }) }))}</p>` : '';
-  const update = files?.canUpdate ? `<p class="help">${esc(tr('sk_updateHelp'))}</p><p><button class="btn" type="button" data-sk-update="${esc(k.name)}">${esc(tr('sk_update'))}</button></p>` : '';
+  const copy = k ? `<div class="form-row"><label>${esc(tr('sk_copy'))}</label><span class="stack"><span class="inline"><input data-sk-copy-name value="${esc(sd.copyName || '')}" placeholder="${esc(tr('sk_copy_name'))}" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-sk-copy="${esc(k.name)}">${esc(tr('sk_copy_btn'))}</button></span><span class="help">${esc(tr('sk_copy_help', { dir: sp.own || '' }))}</span></span></div>` : '';
   const list = files ? [['SKILL.md', files.system], ...Object.entries(files.prompts).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
   const detail = k ? `<h4>${esc(k.title)}</h4>
     <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
-    ${problem}${update}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
-  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${where}${rows}${detail}`;
+    ${problem}${copy}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
+  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${where}${done}${rows}${detail}${pluginPart()}${installPart()}`;
 }
 
-/** Changes where skills are read from, puts the app's skills into an environment, or updates one; then reads the skills again. */
+/** The docket-notebooks plugin for Claude Code: whether it is installed, and how to install it. Asked once per visit. */
+function pluginPart() {
+  if (sd.plugin === undefined) { sd.plugin = null; loadPlugin(false); }
+  const p = sd.plugin;
+  const state = p ? tr(`sk_plugin_${p.state}`, { version: p.version }) : tr('sk_plugin_wait');
+  const how = p ? `<pre class="mono">/plugin marketplace add ${esc(p.marketplace)}\n/plugin install docket-notebooks@docket-notebooks</pre>` : '';
+  return `<h4>${esc(tr('sk_plugin'))}</h4><p class="help">${esc(tr('sk_plugin_help'))}</p>
+    <div class="form-row"><label>${esc(tr('sk_plugin_state'))}</label><span class="inline"><span>${esc(state)}</span><button class="btn" type="button" data-act="pluginCheck">${esc(tr('sk_plugin_check'))}</button></span></div>
+    ${p && p.state !== 'on' ? `<p class="help">${esc(tr('sk_plugin_how'))}</p>${how}` : ''}`;
+}
+
+async function loadPlugin(fresh) {
+  const r = await api('/api/skills/plugin', { method: 'POST', body: { fresh } });
+  if (!sd) return;
+  sd.plugin = r.ok ? r.data.plugin : { state: 'none', version: '', marketplace: '' };
+  if (route().view === 'settings' && route().pane === 'skills') renderSettings('skills');
+}
+
+/** Installing the app's skills into OpenCode and Hermes, for use there: one button each, and where each skill stands. */
+function installPart() {
+  const parts = ['opencode', 'hermes'].map((t) => {
+    const it = sd.installs?.[t];
+    const name = tr(`sk_agent_${t}`);
+    if (!it?.available) return `<div class="form-row"><label>${esc(name)}</label><span class="help">${esc(tr('sk_inst_notHere'))}</span></div>`;
+    const count = (s) => it.skills.filter((x) => x.state === s).length;
+    const states = ['current', 'new_version', 'missing', 'edited'].filter((s) => count(s)).map((s) => tr(`sk_inst_${s}`, { n: count(s) })).join(' · ');
+    const edited = it.skills.filter((x) => x.state === 'edited').map((x) => `<span class="inline"><span class="mono">${esc(x.name)}</span><button class="btn" type="button" data-sk-install-as="${esc(t)}" data-name="${esc(x.name)}">${esc(tr('sk_inst_as'))}</button></span>`).join('');
+    const needed = count('missing') + count('new_version') > 0;
+    return `<div class="form-row top"><label>${esc(name)}</label><span class="stack">
+      <span class="inline"><button class="btn" type="button" data-sk-install="${esc(t)}"${needed ? '' : ' disabled'}>${esc(tr('sk_inst_btn', { agent: name }))}</button><span class="help mono">${esc(it.dir)}</span></span>
+      <span class="help">${esc(states)}</span>${edited ? `<span class="help">${esc(tr('sk_inst_editedHelp'))}</span>${edited}` : ''}</span></div>`;
+  }).join('');
+  return `<h4>${esc(tr('sk_inst'))}</h4><p class="help">${esc(tr('sk_inst_help'))}</p>${sd.installNote ? `<p class="help">${esc(sd.installNote)}</p>` : ''}${parts}`;
+}
+
+/** Changes where skills are read from, or copies a skill to customise; then reads the skills again. */
 async function skillsCall(url, method, body) {
   const r = await api(url, { method, body });
-  sd.skillNote = r.ok && r.data.installed ? [r.data.installed.length ? tr('sk_installed', { n: r.data.installed.length }) : '', r.data.kept.length ? tr('sk_kept', { n: r.data.kept.length }) : ''].filter(Boolean).join(' ')
-    : r.ok ? '' : tr('sk_failed');
-  if (r.ok && r.data.skillPlaces) { sd.skillPlaces = r.data.skillPlaces; sd.skills = r.data.skills; sd.settings.skillsFrom = r.data.skillPlaces.where; }
+  sd.skillNote = r.ok && r.data.name ? tr('sk_copied', { name: r.data.name, dir: r.data.dir })
+    : r.ok ? '' : tr(r.data?.error === 'name' ? 'sk_copy_err_name' : r.data?.error === 'taken' ? 'sk_copy_err_taken' : 'sk_failed');
+  if (r.ok && r.data.skillPlaces) { sd.skillPlaces = r.data.skillPlaces; sd.settings.skillsFrom = r.data.skillPlaces.where; }
+  if (r.ok && r.data.skills) sd.skills = r.data.skills;
+  if (r.ok && r.data.name) { sd.sel.skill = r.data.name; sd.copyName = ''; }
   sd.skillFiles = {};
+  renderSettings('skills');
+}
+
+/** Installs into OpenCode or Hermes, or one skill there under a new name. */
+async function installCall(url, body) {
+  const r = await api(url, { method: 'POST', body });
+  sd.installNote = !r.ok ? tr('sk_failed') : r.data.as ? tr('sk_installedAs', { name: r.data.as })
+    : [['installed', 'sk_installed'], ['updated', 'sk_updated'], ['kept', 'sk_kept']].filter(([f]) => r.data[f]?.length).map(([f, key]) => tr(key, { n: r.data[f].length })).join(' ');
+  if (r.ok) sd.installs = r.data.installs;
   renderSettings('skills');
 }
 
@@ -704,8 +748,10 @@ document.addEventListener('click', async (e) => {
     return render();
   }
   if (d.node && book) { ui.node = d.node; return renderBook(); }
-  if (d.skInstall) return skillsCall('/api/skills/install', 'POST', { place: d.skInstall });
-  if (d.skUpdate) return skillsCall(`/api/skills/${encodeURIComponent(d.skUpdate)}/update`, 'POST', {});
+  if (d.skInstall) return installCall('/api/skills/install', { target: d.skInstall });
+  if (d.skInstallAs) return installCall('/api/skills/install-as', { target: d.skInstallAs, name: d.name });
+  if (d.skCopy) return skillsCall(`/api/skills/${encodeURIComponent(d.skCopy)}/copy`, 'POST', { as: (sd.copyName || '').trim() });
+  if (d.act === 'pluginCheck' && sd) { sd.plugin = null; renderSettings('skills'); return loadPlugin(true); }
   if (d.selMethod) { sd.sel.method = d.selMethod; return renderSettings('methods'); }
   if (d.selSkill) { sd.sel.skill = d.selSkill; return renderSettings('skills'); }
   if (d.selConnection) { sd.sel.connection = d.selConnection; return renderSettings('connections'); }
@@ -729,6 +775,7 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (sd && e.target.dataset.skCopyName !== undefined) { sd.copyName = e.target.value; return; }
   if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false);
 });
 document.addEventListener('change', (e) => {

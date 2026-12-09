@@ -17,10 +17,11 @@ import path from 'node:path';
 import { readJson, writeJson } from './store.js';
 import { HERMES_EFFORTS } from './providers/hermes.js';
 import { CLAUDE_EFFORTS } from './providers/claude.js';
-import { PLACES } from './skills.js';
+import { PLACES, TARGETS } from './skills.js';
+import { claudePlugin, forgetPlugin, sameSkill } from './plugin.js';
 import { CLAUDE_WORK_DIR, recordFolderOf } from './providers/claude.js';
 import { hermesRunsDir } from './providers/hermes.js';
-import { agentHomes } from './paths.js';
+import { agentHomes, ROOT } from './paths.js';
 
 export const DEFAULTS = {
   connections: [],
@@ -123,15 +124,35 @@ export function shownPath(p, home = os.homedir()) {
   return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel}` : p).split(path.sep).join('/');
 }
 
-/** Where skills are read from, and for each agent environment whether it is here and which of the app's skills it lacks. */
+/** Where skills are read from, whether each agent is here, and the folder a copy to customise goes to. */
 function skillPlaces(skills, where) {
   const places = {};
-  for (const place of PLACES.filter((p) => p !== 'app')) {
-    const available = skills.available(place);
-    const dir = skills.root(place);
-    places[place] = { available, dir: dir ? shownPath(place === 'hermes' ? path.join(dir, 'docket-notebooks') : dir) : '', missing: available ? skills.missing(place) : [] };
+  for (const place of PLACES.filter((p) => p !== 'app')) places[place] = { available: skills.available(place) };
+  const own = skills.ownRoot();
+  return { where, places, own: own ? shownPath(own) : '' };
+}
+
+/** For OpenCode and Hermes: whether it is here, the folder the app's skills go to, and where each of them stands. */
+function installs(skills) {
+  const out = {};
+  for (const target of TARGETS) {
+    const available = skills.available(target);
+    out[target] = { available, dir: shownPath(skills.installRoot(target)), skills: available ? skills.installState(target) : [] };
   }
-  return { where, places };
+  return out;
+}
+
+/**
+ * Whether the docket-notebooks plugin is installed in Claude Code (the CLI of the first Claude Code connection):
+ * state none, off (installed, turned off), old (its skills are not the app's as they are now) or on; and
+ * this folder, to add as a marketplace.
+ */
+async function pluginState(settings, skills) {
+  const bin = settings.get().connections.find((c) => c.kind === 'claude')?.bin || 'claude';
+  const p = await claudePlugin(bin);
+  const state = !p ? 'none' : !p.enabled ? 'off'
+    : skills.appSkills().every((s) => p.dir && sameSkill(p.dir, { dir: s.dir, plugin: path.basename(s.dir) })) ? 'on' : 'old';
+  return { state, version: p?.version || '', marketplace: shownPath(ROOT) };
 }
 
 /** Where each kind of connection keeps its run records, as the settings page shows them. */
@@ -141,7 +162,8 @@ function recordPlaces() {
 
 /**
  * GET /api/settings, PUT /api/settings, POST /api/connections/check (the models a connection's server has),
- * the skills: GET /api/skills/<name>, PUT /api/skills/place, POST /api/skills/install, POST /api/skills/<name>/update.
+ * the skills: GET /api/skills/<name>, PUT /api/skills/place, POST /api/skills/<name>/copy, POST /api/skills/install,
+ * POST /api/skills/install-as, GET /api/skills/plugin.
  * skills: server/skills.js; memoryNow: server/memory.js; makeConnection(connection): a provider for it.
  */
 export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) {
@@ -153,6 +175,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
         settings: settings.get(),
         skills: skillList(),
         skillPlaces: skillPlaces(skills, settings.get().skillsFrom),
+        installs: installs(skills),
         records: recordPlaces(),
         memory: await memoryNow(),
       } };
@@ -163,18 +186,30 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       setPlace(place);
       return { status: 200, body: { skills: skillList(), skillPlaces: skillPlaces(skills, place) } };
     }
-    // Copies the app's skills into Claude Code or Hermes (only those missing there) and reads skills from there.
-    if (pathname === '/api/skills/install' && req.method === 'POST') {
-      const place = (await body())?.place;
-      if (place === 'app' || !PLACES.includes(place) || !skills.available(place)) return { status: 400, body: { error: 'place' } };
-      const r = skills.install(place);
-      setPlace(place);
-      return { status: 200, body: { ...r, skills: skillList(), skillPlaces: skillPlaces(skills, place) } };
+    // Asked apart from the rest of the page: it runs the Claude Code CLI. fresh: ask again now.
+    if (pathname === '/api/skills/plugin' && req.method === 'POST') {
+      if ((await body())?.fresh) forgetPlugin();
+      return { status: 200, body: { plugin: await pluginState(settings, skills) } };
     }
-    const u = pathname.match(/^\/api\/skills\/([a-z0-9-]{1,64})\/update$/);
-    if (u && req.method === 'POST') {
-      if (!skills.update(u[1])) return { status: 409, body: { error: 'nothing' } };
-      return { status: 200, body: { ok: true } };
+    // Installs the app's skills into OpenCode or Hermes: the missing ones, and new versions of untouched copies.
+    if (pathname === '/api/skills/install' && req.method === 'POST') {
+      const target = (await body())?.target;
+      if (!TARGETS.includes(target) || !skills.available(target)) return { status: 400, body: { error: 'target' } };
+      return { status: 200, body: { ...skills.install(target), installs: installs(skills) } };
+    }
+    // One of the app's skills, under a new name next to a copy the user changed.
+    if (pathname === '/api/skills/install-as' && req.method === 'POST') {
+      const { target, name } = (await body()) || {};
+      if (!TARGETS.includes(target) || !skills.available(target)) return { status: 400, body: { error: 'target' } };
+      if (!skills.installState(target).some((s) => s.name === name && s.state === 'edited')) return { status: 409, body: { error: 'nothing' } };
+      return { status: 200, body: { as: skills.installAs(target, name), installs: installs(skills) } };
+    }
+    // Copy to customise: the skill under a new name in the user's own skills folder.
+    const cp = pathname.match(/^\/api\/skills\/([a-z0-9-]{1,64})\/copy$/);
+    if (cp && req.method === 'POST') {
+      const r = skills.copy(cp[1], (await body())?.as);
+      if (r.error) return { status: r.error === 'not_found' ? 404 : 400, body: { error: r.error } };
+      return { status: 200, body: { name: r.name, dir: shownPath(r.dir), skills: skillList() } };
     }
     if (pathname === '/api/settings' && req.method === 'PUT') {
       const localIds = settings.get().connections.filter((c) => c.kind === 'local').map((c) => c.id);
@@ -191,7 +226,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       return { status: 200, body: { skill: {
         name: skill.name, title: skill.title, output: skill.output, system: skill.system, prompts: skill.prompts, register: skill.register,
         // The folder only when it is outside the app; why the environment's copy was passed over, when it was.
-        dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null, canUpdate: skills.canUpdate(skill.name),
+        dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null,
       } } };
     }
     if (pathname === '/api/connections/check' && req.method === 'POST') {

@@ -1,5 +1,5 @@
 ---
-name: docket-notebooks-study-notes
+name: study-notes
 description: Detailed notes that save you reading the original, with the reasons, examples and limits kept.
 disable-model-invocation: true
 metadata:
