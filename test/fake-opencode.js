@@ -1,14 +1,26 @@
 // A stand-in for the opencode CLI in the tests: answers like `opencode run --format json`, one JSON event per
-// line (step_start, text, step_finish with tokens), as OpenCode 1.19 prints them. FAKE_OPENCODE picks how: ok
+// line (step_start, text, step_finish with tokens), as OpenCode 1.19 and 2.5 print them. FAKE_OPENCODE picks how: ok
 // (default), fenced (the JSON in a code block), prose (no JSON), fail (an error event and exit 1), slow (waits).
+// FAKE_OPENCODE_VERSION picks which OpenCode it is, by its --version and the flags its `run --help` lists:
+// 1.19.6 (default; --command, --title), 2.5.1 (a background service, --standalone, no --command), 9.0.0 (2.5.1's
+// flags, a version never checked), 0.9.0 (no --format json), service (--server without --standalone).
 // FAKE_OPENCODE_LOG, when set, gets the arguments, stdin, the folder, the environment that matters, the skills
 // in its config folder and whether changing one worked, as one JSON line. It writes its database where
 // OPENCODE_DB says, as OpenCode does.
 import fs from 'node:fs';
 import path from 'node:path';
 
+const FLAGS = {
+  '1.19.6': ['--command string  The command to run, use message for args', '--format string  Format: default (formatted) or json (raw JSON events)', '--file, -f  File(s) to attach to message', '--title string  Title for the session'],
+  '2.5.1': ['--format choice  Output format (choices: default, json)', '--file, -f string  File to attach to the message', '--title string  Session title', '--auto  Auto-approve permissions that are not explicitly denied', '--standalone  Run with a private server instead of the background service', '--server string  Connect to a server URL instead of the background service'],
+  '0.9.0': ['--format string  Format: default (formatted)', '--title string  Title for the session'],
+  service: ['--format choice  Output format (choices: default, json)', '--title string  Session title', '--server string  Connect to a server URL instead of the background service'],
+};
+FLAGS['9.0.0'] = FLAGS['2.5.1'];
 const args = process.argv.slice(2);
-if (args[0] === '--version') { process.stdout.write('1.19.6\n'); process.exit(0); }
+const version = process.env.FAKE_OPENCODE_VERSION || '1.19.6';
+if (args[0] === '--version') { process.stdout.write(`${version === 'service' ? '3.0.0' : version}\n`); process.exit(0); }
+if (args[0] === 'run' && args.includes('--help')) { process.stdout.write(`Run opencode with a message\n\nFlags:\n  --help, -h  Show help\n  ${FLAGS[version].join('\n  ')}\n`); process.exit(0); }
 const mode = process.env.FAKE_OPENCODE || 'ok';
 const session = 'ses_fake0001';
 const emit = (type, part) => process.stdout.write(JSON.stringify({ type, timestamp: 1, sessionID: session, part: { sessionID: session, ...part } }) + '\n');

@@ -52,8 +52,14 @@ test('a book is added by its path, listed, and opened with its contents but not 
   assert.equal((await s.call('/api/books/zzz')).status, 404);
 });
 
-test('only the page on port 4600 and this app itself may show it in a frame', async () => {
-  const res = await fetch(`${s.base}/`);
-  const fa = /frame-ancestors([^;]*)/.exec(res.headers.get('content-security-policy'))[1].trim();
-  assert.equal(fa, "'self' http://localhost:4600 http://127.0.0.1:4600");
+const frameAncestors = async (base) => /frame-ancestors([^;]*)/.exec((await fetch(`${base}/`)).headers.get('content-security-policy'))[1].trim();
+
+test('no other page may show it in a frame, whatever the environment says', async () => {
+  assert.equal(await frameAncestors(s.base), "'self'");
+  const other = await startServer({ env: { DOCKET_FRAME_ANCESTORS: "'self' http://127.0.0.1:8000" } });
+  try {
+    assert.equal(await frameAncestors(other.base), "'self'");
+  } finally {
+    other.stop();
+  }
 });

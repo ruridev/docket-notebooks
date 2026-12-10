@@ -20,7 +20,7 @@ Please report security problems privately through [GitHub's private vulnerabilit
 ## What docket-notebooks protects
 
 - The page and the API listen on `127.0.0.1` only, so they cannot be reached from another device.
-- The API checks the `Host` header (against DNS rebinding), the `Origin` header and a custom `X-Docket-Notebooks` header to reject requests from other web pages, and needs the signed-in session and its API token. Only the pages in `DOCKET_FRAME_ANCESTORS` (by default `http://localhost:4600`) may show it in a frame.
+- The API checks the `Host` header (against DNS rebinding), the `Origin` header and a custom `X-Docket-Notebooks` header to reject requests from other web pages, and needs the signed-in session and its API token. No other page may show it in a frame.
 - `data/` is created with mode 0700 and its files with 0600 (owner only); on Windows it gets an access list for your user only (`icacls`). A program running as your user can still read it, so this is no defense against malware on your account. Don't run docket-notebooks on a PC you share with other people.
 - PDFs are read by PDF.js in a separate process with a memory cap and a time limit, with scripts off, so a huge or broken file can't stall the server.
 - Claude Code is run with an argument list (no shell), in the app's own folder (`data/claude-cwd`), with no tools, no MCP servers and no `CLAUDE.md` files, with your Claude Code settings, and the prompt on stdin. A skill that isn't in Claude Code's skills folder is copied into that folder.

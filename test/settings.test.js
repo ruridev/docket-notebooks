@@ -7,6 +7,7 @@ import { memoryWait } from '../server/memory.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { startServer, tmpDir, ROOT } from './helpers.js';
 import { modelServer } from './model-server.js';
 
@@ -16,6 +17,7 @@ const method = { id: 'm1', name: 'Study', connection: 'c1', model: 'local-model'
 // Every step skill fits but those not named after study notes.
 const CHECK = { stepProblem: (step, name) => (name === STEPS[step] ? null : { code: 'not_found' }) };
 const FAKE_HERMES = path.join(ROOT, 'test', 'fake-hermes.js');
+const FAKE_OPENCODE = path.join(ROOT, 'test', 'fake-opencode.js');
 
 test('settings are checked field by field', () => {
   const ok = checkSettings({ connections: [conn], methods: [method] }, CHECK).settings;
@@ -76,6 +78,14 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.deepEqual(check.models.map((m) => m.id), ['local-model']);
   assert.ok(got.records.opencode.endsWith('no-opencode-data/runs/docket-notebooks'));
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, bin: path.join(tmpDir('none'), 'hermes') } } })).data.error, 'cli_missing');
+  // OpenCode: its version and whether it was checked; one that lacks what a run needs says what to do.
+  const opencode = { id: 'c2', kind: 'opencode', name: 'OpenCode', bin: FAKE_OPENCODE, baseUrl: models.url };
+  assert.deepEqual((await s.call('/api/connections/check', { method: 'POST', body: { connection: opencode } })).data.cli, { version: '1.19.6', checked: ['1.19.6', '2.5.1'], verified: true });
+  const old = path.join(tmpDir('old-opencode'), 'opencode.js');
+  fs.writeFileSync(old, `process.env.FAKE_OPENCODE_VERSION = '0.9.0';\nawait import(${JSON.stringify(pathToFileURL(FAKE_OPENCODE).href)});\n`);
+  const refused = (await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...opencode, bin: old } } })).data;
+  assert.equal(refused.error, 'cli_unsupported');
+  assert.match(refused.message, /lacks `opencode run --format json`/);
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'local' }] } } })).status, 400);
 });
 

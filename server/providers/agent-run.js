@@ -19,8 +19,43 @@ import { filesAs } from '../skills.js';
 import { agentHomes, DATA_DIR } from '../paths.js';
 import * as jail from '../jail.js';
 
-/** A .js file runs with node (the tests' stand-in, and it works the same on Windows). */
-export const command = (bin, args) => (bin.endsWith('.js') ? [process.execPath, [bin, ...args]] : [bin, args]);
+/**
+ * How to start an agent's command, as [cmd, args]: a .js file with node (the tests' stand-in, and it works the same
+ * on Windows). On Windows a name is looked up on PATH with the extensions that run, and npm's .cmd launcher (which
+ * can't be started without a shell) is started by the program it launches.
+ */
+export function command(bin, args, env = process.env, platform = process.platform) {
+  const file = platform === 'win32' && !/[\\/]/.test(bin) ? onPath(bin, env, platform) || bin : bin;
+  const [cmd, pre] = launcher(file);
+  return [cmd, [...pre, ...args]];
+}
+
+/** A command name looked up on PATH (on Windows with PATHEXT's extensions, unless it has one), or null. */
+export function onPath(name, env = process.env, platform = process.platform) {
+  const exts = platform !== 'win32' || path.extname(name) ? [''] : String(env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean);
+  for (const dir of String(env.PATH || env.Path || '').split(platform === 'win32' ? ';' : ':').filter(Boolean)) {
+    for (const ext of exts) {
+      const p = path.join(dir, name + ext);
+      try { if (fs.statSync(p).isFile()) return p; } catch { /* not here */ }
+    }
+  }
+  return null;
+}
+
+/** How to start a file, as [cmd, args before its own]: .js with node, npm's .cmd launcher by its program, else as it is. */
+export function launcher(file) {
+  if (/\.js$/i.test(file)) return [process.execPath, [file]];
+  if (/\.(cmd|bat)$/i.test(file)) {
+    let text = '';
+    try { text = fs.readFileSync(file, 'utf8'); } catch { /* unreadable: started as it is, and fails as such */ }
+    const target = /"%~?dp0%?\\([^"%]+)"\s*%\*/.exec(text)?.[1];
+    if (target) {
+      const program = path.join(path.dirname(file), target);
+      return /\.exe$/i.test(program) ? [program, []] : [process.execPath, [program]];
+    }
+  }
+  return [file, []];
+}
 
 /** A records folder: the one in the settings (a leading ~ is the home folder), or the agent's default. */
 export function recordsDir(set, fallback) {

@@ -278,9 +278,12 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       if (r.error) return { status: 400, body: { error: r.error } };
       const provider = makeConnection(r.settings.connections[0]);
       try {
-        return { status: 200, body: { models: await provider.models() } };
+        const models = await provider.models();
+        // The agent's version, and whether this app was checked with it (OpenCode)
+        return { status: 200, body: { models, ...(provider.about && { cli: await provider.about() }) } };
       } catch (e) {
-        return { status: 200, body: { error: e.code || 'unavailable' } };
+        // A CLI that lacks what a run needs says what to do about it
+        return { status: 200, body: { error: e.code || 'unavailable', ...(e.code === 'cli_unsupported' && { message: String(e.message) }) } };
       }
     }
     return null;

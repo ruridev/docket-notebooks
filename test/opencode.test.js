@@ -5,7 +5,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createOpencode, opencodeRunsDir, readEvents } from '../server/providers/opencode.js';
+import { desktopBins, findBin } from '../server/providers/opencode-cli.js';
+import { command } from '../server/providers/agent-run.js';
 import { ROOT } from './helpers.js';
 import { modelServer } from './model-server.js';
 
@@ -24,6 +27,13 @@ const withEnv = async (env, fn) => {
 };
 const logFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-opencode-')), 'log.jsonl');
 const seenIn = (log) => JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n').pop());
+// The stand-in as another OpenCode version (fake-opencode.js FAKE_OPENCODE_VERSION), each its own binary, as what a
+// binary offers is read once per binary.
+const binOf = (version) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-oc-bin-')), `opencode-${version}.js`);
+  fs.writeFileSync(file, `process.env.FAKE_OPENCODE_VERSION = ${JSON.stringify(version)};\nawait import(${JSON.stringify(pathToFileURL(BIN).href)});\n`);
+  return file;
+};
 const runsDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-runs-'));
 const recordsIn = (dir) => fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
 
@@ -42,6 +52,7 @@ test('a skill runs as --command from a read-only copy in a fresh home, with a ti
   const at = (flag) => seen.args[seen.args.indexOf(flag) + 1];
   assert.deepEqual([seen.args[0], at('--format'), at('--command')], ['run', 'json', SKILL.name]);
   assert.ok(at('--title'));
+  assert.ok(!seen.args.includes('--standalone'));
   assert.ok(seen.stdin.startsWith('The book text.'));
   assert.ok(seen.stdin.endsWith(JSON.stringify(SCHEMA)));
   assert.ok(!seen.stdin.includes('You write notes.'));
@@ -106,4 +117,68 @@ test('a missing CLI, model server or model is a wait, not a failure; the models 
   const oc = createOpencode(conn());
   assert.deepEqual((await oc.models()).map((m) => m.id), ['local-model']);
   assert.deepEqual([oc.kind, oc.usesLocalMemory], ['opencode', true]);
+});
+
+test('an OpenCode with a background service and no --command runs standalone, with the skill’s text in the message', async () => {
+  const log = logFile();
+  const oc = createOpencode(conn({ bin: binOf('2.5.1') }), METHOD);
+  const r = await withEnv({ FAKE_OPENCODE_LOG: log }, () => oc.call({ ...callArgs, skill: SKILL }));
+  assert.deepEqual(r.json.lead, ['From opencode.']);
+  const seen = seenIn(log);
+  assert.deepEqual([seen.args[0], seen.args.includes('--standalone'), seen.args.includes('--command'), seen.args[seen.args.indexOf('--format') + 1]], ['run', true, false, 'json']);
+  assert.ok(seen.args.includes('--title'));
+  const body = fs.readFileSync(path.join(SKILL.dir, 'SKILL.md'), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+  assert.ok(seen.stdin.startsWith(body.slice(0, 200)));
+  assert.match(seen.stdin, /Base directory for this skill: .*docket-notebooks-study-notes\n\nThe book text\./);
+  assert.ok(seen.stdin.endsWith(JSON.stringify(SCHEMA)));
+  assert.deepEqual(await oc.about(), { version: '2.5.1', checked: ['1.19.6', '2.5.1'], verified: true });
+});
+
+test('a version never checked still runs, and the connection check says it was not checked', async () => {
+  const oc = createOpencode(conn({ bin: binOf('9.0.0') }), METHOD);
+  assert.deepEqual((await oc.call(callArgs)).json.lead, ['From opencode.']);
+  assert.deepEqual(await oc.about(), { version: '9.0.0', checked: ['1.19.6', '2.5.1'], verified: false });
+});
+
+test('an OpenCode that lacks what a run needs is a wait that says what to do, and nothing is run', async () => {
+  for (const [version, need] of [['0.9.0', /OpenCode 0\.9\.0 lacks `opencode run --format json`.*Update OpenCode/], ['service', /OpenCode 3\.0\.0 .*background service.*--standalone.*Update OpenCode/]]) {
+    const log = logFile();
+    await assert.rejects(withEnv({ FAKE_OPENCODE_LOG: log }, () => createOpencode(conn({ bin: binOf(version) }), METHOD).call(callArgs)), (e) => e.kind === 'infra' && e.code === 'cli_unsupported' && need.test(e.message));
+    assert.ok(!fs.existsSync(log), version);
+  }
+});
+
+test('opencode is the connection’s command, else the one on PATH, else OpenCode Desktop’s CLI', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-oc-find-'));
+  const local = path.join(dir, 'local');
+  const desktop = path.join(local, 'Programs', 'ai.opencode.desktop', 'resources', 'opencode-cli.exe');
+  fs.mkdirSync(path.dirname(desktop), { recursive: true });
+  fs.writeFileSync(desktop, '');
+  const env = { PATH: path.join(dir, 'empty'), PATHEXT: '.EXE;.CMD', LOCALAPPDATA: local };
+  assert.deepEqual(desktopBins(env, dir, 'win32'), [desktop]);
+  assert.equal(findBin('opencode', env, dir, 'win32'), desktop);
+  assert.equal(findBin('', env, dir, 'win32'), desktop);
+  assert.equal(findBin('my-opencode', env, dir, 'win32'), null);
+  const onPath = path.join(dir, 'bin');
+  fs.mkdirSync(onPath);
+  fs.writeFileSync(path.join(onPath, 'opencode.cmd'), '');
+  assert.equal(findBin('opencode', { ...env, PATH: onPath }, dir, 'win32').toLowerCase(), path.join(onPath, 'opencode.cmd').toLowerCase());
+  assert.deepEqual(desktopBins({}, dir, 'darwin'), ['/Applications/OpenCode.app/Contents/Resources/opencode-cli', path.join(dir, 'Applications', 'OpenCode.app', 'Contents', 'Resources', 'opencode-cli')]);
+  assert.deepEqual(desktopBins({}, dir, 'linux'), ['/opt/OpenCode/resources/opencode-cli']);
+});
+
+test('on Windows an agent npm installed is started by the program its .cmd launches, as a .cmd can’t be started by itself', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docket-notebooks-npm-bin-'));
+  const shim = (name, target) => fs.writeFileSync(path.join(dir, `${name}.cmd`), `@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*\r\n`);
+  shim('opencode', 'node_modules\\opencode-ai\\bin\\opencode');
+  shim('claude', 'node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe');
+  fs.writeFileSync(path.join(dir, 'opencode'), '#!/bin/sh\n');
+  const env = { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+  assert.deepEqual(command('opencode', ['run'], env, 'win32'), [process.execPath, [path.join(dir, 'node_modules', 'opencode-ai', 'bin', 'opencode'), 'run']]);
+  assert.deepEqual(command('claude', ['-p'], env, 'win32'), [path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), ['-p']]);
+  // Not on PATH, a path, a .js file, or another system: as before.
+  assert.deepEqual(command('hermes', ['chat'], env, 'win32'), ['hermes', ['chat']]);
+  assert.deepEqual(command('/usr/bin/opencode', ['run'], env, 'linux'), ['/usr/bin/opencode', ['run']]);
+  assert.deepEqual(command('opencode', ['run'], env, 'linux'), ['opencode', ['run']]);
+  assert.deepEqual(command(path.join(dir, 'x.js'), ['run'], env, 'linux'), [process.execPath, [path.join(dir, 'x.js'), 'run']]);
 });

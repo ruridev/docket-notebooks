@@ -469,10 +469,11 @@ async function loadModels(connId) {
   const r = await api('/api/connections/check', { method: 'POST', body: { connection: c } });
   if (r.data.models) {
     sd.models[connId] = r.data.models;
-    sd.checks[connId] = tr('conn_ok_cli', { name: c.kind });
+    const cli = r.data.cli;
+    sd.checks[connId] = [tr('conn_ok_cli', { name: c.kind }), cli?.version && tr('cli_version', { version: cli.version }), cli?.version && !cli.verified && tr('cli_unchecked', { checked: cli.checked.join(', ') })].filter(Boolean).join(' ');
   } else {
     sd.models[connId] = null;
-    sd.checks[connId] = tr('conn_err');
+    sd.checks[connId] = r.data.message ? `${tr('conn_err')} ${r.data.message}` : tr('conn_err');
   }
   if (route().view === 'settings') renderSettings(route().pane);
 }

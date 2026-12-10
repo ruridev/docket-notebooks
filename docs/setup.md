@@ -9,8 +9,9 @@ How to install and run docket-notebooks. For an overview, see the [README](../RE
 - At least one language model:
   - [Claude Code](https://claude.com/claude-code), installed and signed in on this PC, or
   - a local model on an OpenAI-compatible server on this PC (llama-server, Ollama and the like), reached through
-    [OpenCode](https://opencode.ai) (tested with 1.19.6: `npm install -g opencode-ai@1.19.6`) or
+    [OpenCode](https://opencode.ai) (any version whose `opencode run` has `--format json`; see [OpenCode versions](#opencode-versions)) or
     [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+- On Windows, an agent installed with npm works too: its `.cmd` launcher can't be started without a shell, so docket-notebooks starts the program the launcher would.
 
 ## First run
 
@@ -40,7 +41,6 @@ How to install and run docket-notebooks. For an overview, see the [README](../RE
 | `--port=<n>` or `DOCKET_NOTEBOOKS_PORT` | `4630` | Port to listen on |
 | `DOCKET_NOTEBOOKS_DATA` | `./data` | Where the account, settings, the books' text and the notes are kept |
 | `DOCKET_NOTEBOOKS_ROOTS` | your home folder | Folders book files may be in, separated like `PATH` |
-| `DOCKET_FRAME_ANCESTORS` | `'self' http://localhost:4600 http://127.0.0.1:4600` | Pages allowed to show docket-notebooks in a frame. Set `"'self'"` to allow no other page |
 | `DOCKET_NOTEBOOKS_FAKE_LLM` | not set | Set to `1` to offer a **Fake** summary method that writes placeholder notes, for trying the app without a model |
 
 To update, stop docket-notebooks, run `git pull`, `npm install` and start it again. Your data is in `data/`, which git does not track.
@@ -57,10 +57,29 @@ Each call runs `claude -p` once, with no tools, in the app's own folder `data/cl
 
 Agents only read skills. Each call runs in a new folder of its own, removed when the call ends: a fresh home for the agent holding a read-only copy of the step skill it needs and the skills that step uses, and nothing else, and an empty working folder. Your own skills and the agent's own settings are never handed to it, so the app tells it the model server (from the connection) and the model (from the summary method). On macOS and Linux the agent also runs in a sandbox (`sandbox-exec`, or bubblewrap when it is installed): it can write only its run folder, can't write the skill, can't read your keys, the agents' own settings or docket-notebooks' data, and reaches only the model server's port. That needs the model server on this PC (`127.0.0.1` or `localhost`); with a server elsewhere, or on Windows, the fresh run folder is what keeps your skills as they are.
 
-- **OpenCode**: `opencode run --format json --title … --command <step skill>`, with the request on stdin: the instructions of the skills the step uses, then the step's prompt. The configuration comes in `OPENCODE_CONFIG_CONTENT`: the model server as an OpenAI-compatible provider, every tool off, no sharing; auto-update, the models list download and LSP downloads are off. OpenCode's own database (`OPENCODE_DB`) is in the run folder and goes with it. Pin OpenCode's version: it changes quickly, and the app is tested with 1.19.6.
+- **OpenCode**: `opencode run --format json --title … --command <step skill>`, with the request on stdin: the instructions of the skills the step uses, then the step's prompt. The configuration comes in `OPENCODE_CONFIG_CONTENT`: the model server as an OpenAI-compatible provider, every tool off, no sharing; auto-update, the models list download and LSP downloads are off. OpenCode's own database (`OPENCODE_DB`) is in the run folder and goes with it. How the command line looks depends on the version; see [OpenCode versions](#opencode-versions).
 - **Hermes Agent**: `hermes chat --format stream-json`, quietly, with only Hermes' skills tools (Hermes needs them to follow a skill; anything they change is in the throwaway copy), `--ignore-user-config --ignore-rules`, and the model server and model as arguments. The step skill is called as `/docket-notebooks-<name>` (or your skill's name), with the instructions of the skills it uses and the step's prompt after it. A gateway Hermes starts in the run's home is stopped when the run ends.
 
 Neither can hold an answer to a JSON schema, so the schema is asked for in the prompt and the JSON object is taken out of the answer. An answer without one is tried again like any answer in the wrong shape.
+
+### OpenCode versions
+
+docket-notebooks works with the OpenCode you have. It reads what your version's `opencode run --help` offers (once per binary, and again when the binary changes) and uses only what is there:
+
+- `--format json` is needed: the run is read from its events. A version without it is refused, and **Check the connection** says to update OpenCode.
+- Where `opencode run` has a background service (`--server`), each run gets a private server of its own with `--standalone`. A version with a service but without `--standalone` is refused.
+- With `--command`, the step skill is called by name. Without it, the skill's text goes into the message instead.
+- With `--title`, OpenCode makes no second model call to name the session.
+
+**Check the connection** shows the version it found, and says when docket-notebooks was not checked with it (checked: 1.19.6 and 2.5.1). Such a version still runs.
+
+The command in the connection is a name on your `PATH` or a full path. With the default, `opencode`, and none on `PATH`, the CLI that OpenCode Desktop bundles is used when it is installed:
+
+| System | OpenCode Desktop's CLI |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe` |
+| macOS | `/Applications/OpenCode.app/Contents/Resources/opencode-cli` (or under `~/Applications`) |
+| Linux | `/opt/OpenCode/resources/opencode-cli` |
 
 ## Run records
 
