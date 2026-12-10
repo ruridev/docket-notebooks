@@ -3,8 +3,8 @@
 // run in one folder of the app's (data/claude-cwd), so they gather in one folder under ~/.claude/projects.
 //   - The user's Claude Code settings apply (how it reaches the model: Anthropic, Bedrock or Vertex, env,
 //     apiKeyHelper; plugins), and the folder's own; CLAUDE.md files don't: the notes follow the skill alone.
-//   - A summary calls its skill the way a person would, as /name with the level's prompt after it, so the
-//     record shows which skill wrote it. One of the app's skills is called from the docket-notebooks plugin
+//   - A summary calls its step skill the way a person would, as /name with the request after it (the
+//     instructions of the skills the step uses, then the step's prompt), so the record shows which skill wrote it. One of the app's skills is called from the docket-notebooks plugin
 //     (/docket-notebooks:<name>) when the user has installed it and its copy says the same as the app's. A skill
 //     read from Claude Code's skills folder is called there; any other (the app's without the plugin,
 //     data/skills, Hermes') has its SKILL.md copied into the folder's .claude/skills first. A skill of the same
@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProviderError } from './error.js';
 import { DATA_DIR } from '../paths.js';
-import { renamed } from '../skills.js';
+import { filesAs } from '../skills.js';
 import { claudePlugin, sameSkill, PLUGIN } from '../plugin.js';
 
 export const CLAUDE_EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -39,9 +39,12 @@ export const CLAUDE_WORK_DIR = path.join(DATA_DIR, 'claude-cwd');
 /** Where Claude Code keeps the sessions of a folder: ~/.claude/projects/<the path with each other character as ->. */
 export const recordFolderOf = (dir) => path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-');
 
-/** Copies a skill's SKILL.md into the folder's .claude/skills under its name in the app, when it is not there as it is. */
+/**
+ * Copies a step skill's SKILL.md into the folder's .claude/skills under its name in the app, when it is not there as
+ * it is. The skills it uses come with the request, so they need no copy.
+ */
 function placeSkill(workDir, skill) {
-  const src = Buffer.from(renamed(fs.readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8'), skill.name));
+  const src = Buffer.from(filesAs(skill.dir, skill.name, null, { app: skill.from === 'app' })['SKILL.md']);
   const dir = path.join(workDir, '.claude', 'skills', skill.name);
   const file = path.join(dir, 'SKILL.md');
   try { if (fs.readFileSync(file).equals(src)) return; } catch { /* not there yet */ }

@@ -49,13 +49,13 @@ Opening a summarized part shows its notes: the opening paragraphs, the points un
 - **Attempts** shows what the notes were made with (method, model, skill, when, how long) and every try of the part, with the raw answer.
 - **Summarize again** writes the part again from the book's text with the same method. An optional reason goes to the model as a hint. The current notes stay until the new ones are in; the parts above are not written again.
 
-When a skill changes in what a part was written with (its shared instructions, the file for that kind of part, or its register), parts written before are marked as written with an earlier version (see [skills](skills.md#when-a-skill-changes)), and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them, the parts first and the book summary last.
+When a step skill changes in what a part was written with (the skills it uses, its prompt, its own instructions, or its register), parts written before are marked as written with an earlier version (see [skills](skills.md#when-a-skill-changes)), and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them, the parts first and the book summary last.
 
 ## Settings
 
-- **Summary methods**: name, use, connection, model, reasoning (none to high for Hermes Agent; low to max for Claude Code), skill, output language, and limits: context, longest answer and time per call.
+- **Summary methods**: name, use, connection, model, reasoning (none to high for Hermes Agent; low to max for Claude Code), the step skill of each step (or a style for all four), output language, and limits: context, longest answer and time per call.
 - **Connections**: Claude Code, OpenCode or Hermes Agent, each with its command; for OpenCode and Hermes the model server's address; and where its run records go (a folder you can change for OpenCode and Hermes). See [setup](setup.md#run-records).
-- **Skills**: the skills you can pick, with their files to read and **Copy to customise**; where your own skills are read from (the app, Claude Code or Hermes Agent); whether the docket-notebooks plugin is installed in Claude Code; and buttons that install the app's skills into OpenCode and Hermes. See [skills](skills.md).
+- **Skills**: the skills by layer (step, module, function), each with its input, output, the skills it uses, its files to read and **Copy to customise**; where your own skills are read from (the app, Claude Code or Hermes Agent); whether the docket-notebooks plugin is installed in Claude Code; and buttons that install the app's skills into OpenCode and Hermes. See [skills](skills.md).
 - **Contents reading**: the connection and model that read contents pages, or none.
 - **Memory**: the limits checked before each call to a model on this PC.
 - **Language**, **Theme**, **Account**: as in the other docket apps.

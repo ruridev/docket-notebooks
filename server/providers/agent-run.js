@@ -31,10 +31,11 @@ export function recordsDir(set, fallback) {
 
 /**
  * The first line of a run record, the same in every docket app: { type: 'docket-run', v: 1, app, agent, skills,
- * model, prompt, startedAt }, with anything only this app records in meta.
+ * model, prompt, startedAt }, with anything only this app records in meta. skill: the step skill the run calls
+ * ({ name, uses }), listed first, then the skills it uses.
  */
 export const runHeader = ({ agent, skill, model, prompt, meta, now = new Date() }) => ({
-  type: 'docket-run', v: 1, app: 'docket-notebooks', agent, skills: skill ? [skill] : [], model, prompt, startedAt: now.toISOString(),
+  type: 'docket-run', v: 1, app: 'docket-notebooks', agent, skills: skill ? [skill.name, ...(skill.uses || []).map((u) => u.name)] : [], model, prompt, startedAt: now.toISOString(),
   ...(meta && { meta }),
 });
 
@@ -67,8 +68,9 @@ export async function listModels(baseUrl, timeoutMs = 10_000) {
 export const isServerUrl = (v) => { try { return ['http:', 'https:'].includes(new URL(v).protocol); } catch { return false; } };
 
 /**
- * A fresh run folder: { root, home, work, skillDir }, with the skill's files (named as the skill is named
- * in the app) in <home>/<skillsPath>/<name>, read-only. remove() takes it all away.
+ * A fresh run folder: { root, home, work, skillDir }, with the step skill's files (named as the skill is named
+ * in the app) in <home>/<skillsPath>/<name>, and those of the skills it uses (skill.uses) next to it, all
+ * read-only. remove() takes it all away.
  */
 export function makeRun(kind, skill, skillsPath) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${kind}-`));
@@ -77,20 +79,23 @@ export function makeRun(kind, skill, skillsPath) {
   fs.mkdirSync(home, { mode: 0o700 });
   fs.mkdirSync(work, { mode: 0o700 });
   let skillDir = null;
-  if (skill) {
-    skillDir = path.join(home, skillsPath, skill.name);
-    fs.mkdirSync(skillDir, { recursive: true, mode: 0o700 });
-    for (const [f, text] of Object.entries(filesAs(skill.dir, skill.name))) fs.writeFileSync(path.join(skillDir, f), text, { mode: 0o444 });
-    if (process.platform !== 'win32') fs.chmodSync(skillDir, 0o555);
+  const dirs = [];
+  for (const s of skill ? [skill, ...(skill.uses || [])] : []) {
+    const dir = path.join(home, skillsPath, s.name);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const [f, text] of Object.entries(filesAs(s.dir, s.name, null, { app: s.from === 'app' }))) fs.writeFileSync(path.join(dir, f), text, { mode: 0o444 });
+    if (process.platform !== 'win32') fs.chmodSync(dir, 0o555);
+    dirs.push(dir);
   }
+  skillDir = dirs[0] || null;
   // Never throws: a folder something still holds is tried again a little later, and else left in the temp folder.
   const remove = () => {
     stopGateway(home);
-    if (skillDir && process.platform !== 'win32') { try { fs.chmodSync(skillDir, 0o755); } catch { /* gone */ } }
+    if (process.platform !== 'win32') for (const d of dirs) { try { fs.chmodSync(d, 0o755); } catch { /* gone */ } }
     const rm = () => { try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); return true; } catch { return false; } };
     if (!rm()) setTimeout(rm, 10_000).unref();
   };
-  return { root, home, work, skillDir, remove };
+  return { root, home, work, skillDir, skillDirs: dirs, remove };
 }
 
 /**
@@ -125,7 +130,7 @@ function unreadable() {
 export function fenced(cmd, args, run, baseUrl) {
   const port = loopbackPort(baseUrl);
   if (process.platform === 'win32' || port === null || !jail.available()) return { cmd, args, jailed: false };
-  const [c, a] = jail.wrap(cmd, args, { allowWrite: [run.root, os.tmpdir()], denyWrite: run.skillDir ? [run.skillDir] : [], denyRead: unreadable(), ports: [port] });
+  const [c, a] = jail.wrap(cmd, args, { allowWrite: [run.root, os.tmpdir()], denyWrite: run.skillDirs || (run.skillDir ? [run.skillDir] : []), denyRead: unreadable(), ports: [port] });
   return { cmd: c, args: a, jailed: true };
 }
 

@@ -1,15 +1,22 @@
-// Summary skills: how to write the notes, as Agent Skills folders. A skill is a folder with
-//   SKILL.md       front matter (name, description, metadata: title, output, max-output-tokens) and the
-//                  instructions every call gets, as they are
-//   section.md     one part of the book, from its text
-//   chunk.md       one piece of a part too long to read at once, from its text (notes for later)
-//   combine.md     one part, from the notes of its pieces or the summaries of its sub-parts
-//   book.md        the whole book, from the summaries of its top parts
-//   register.json  how sentences end, per output language with a default; put where a level file writes {{register}}
+// Summary skills: how to write the notes, as Agent Skills folders, in three layers (layers.js):
+//   function  SKILL.md         one thing to do, its instructions
+//   module    SKILL.md         instructions for using function skills together (docket-notebooks-uses)
+//   step      SKILL.md         one step of the flow: what it does with the skills it uses
+//             prompt.md        the step's request, filled in by the app ({{book_title}}, {{text}}, ...)
+//             register.json    how sentences end, per output language with a default; put where prompt.md writes {{register}}
+// Every SKILL.md says its layer, input, output and the skills it uses under metadata, and may say
+// max-output-tokens (a step). A skill written before the layers has no layer: its SKILL.md is the instructions
+// for every call, with section.md, chunk.md, combine.md and book.md as the request for each kind of unit and
+// register.json; it can still be any step's skill.
+//
+// A run writes one step and calls only the step skill, as /name with no tools, so the skills it uses can't be
+// opened from the run: the app gives their instructions with the request, each between <skill> markers, in
+// the order the step names them (a module followed by its function skills).
 //
 // The app's own skills are in skills/, the single source of the docket-notebooks Claude Code plugin: a folder
 // there is named without the app's prefix (key-points), as the plugin calls it (docket-notebooks:key-points),
-// and the app knows it as docket-notebooks-key-points, the name its copies get in other agents.
+// and the app knows it as docket-notebooks-key-points, the name its copies get in other agents. The app's
+// skills name the skills they use the same way, without the prefix; copies outside the plugin get the prefix.
 //
 // A skill is looked up in the agent environment chosen in the settings (Claude Code or Hermes Agent),
 // then in data/skills, then in the app's skills/. A copy in the environment that can't be used is
@@ -20,13 +27,15 @@
 // new name to change it ("copy to customise"), or installs its skills into OpenCode or Hermes Agent for the
 // user's own use there; a copy the user has changed is never written over.
 //
-// A skill's version is a hash of what it says: SKILL.md's instructions and output shape for every call,
-// and each level file for its own calls. Skills edited in Claude Code or by Hermes get no version
-// numbers, so the notes they wrote are compared by content.
+// What a step writes with has a version: hashes of what the skills it uses say (and their outputs), of its
+// prompt.md and of its own SKILL.md. For a step that uses one function skill they are the hashes the whole
+// skill had before the layers, so notes written then keep their version. Skills edited in Claude Code or by
+// Hermes get no version numbers, so the notes they wrote are compared by content.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OUTPUTS } from './outputs.js';
+import { INPUTS, LAYERS, SLOTS, slotProblem } from './layers.js';
 import { readJson, writeJson } from './store.js';
 
 export const LEVELS = ['section', 'chunk', 'combine', 'book'];
@@ -35,11 +44,13 @@ export const PLACES = ['app', 'claude', 'hermes'];
 export const TARGETS = ['opencode', 'hermes'];
 /** The prefix of the app's skills' names outside the plugin. */
 export const APP_PREFIX = 'docket-notebooks-';
-const FILES = ['SKILL.md', ...LEVELS.map((l) => `${l}.md`), 'register.json'];
+// The files a skill folder may have, in the order a folder's hash takes them (prompt.md came with the layers).
+const FILES = ['SKILL.md', ...LEVELS.map((l) => `${l}.md`), 'register.json', 'prompt.md'];
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_FILE = 256 * 1024;
 // Hermes keeps skills in category folders; the app's go in one of its own.
 const HERMES_CATEGORY = 'docket-notebooks';
+const USES = 'docket-notebooks-uses';
 
 const unquote = (v) => v.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
 
@@ -77,9 +88,20 @@ function readFile(dir, file) {
   return fs.readFileSync(p, 'utf8');
 }
 
-/** A whole skill folder's files as one hash: tells an untouched copy from an edited one. */
+/** The skill files a folder has: { file: text }. */
+function present(dir) {
+  const out = {};
+  for (const f of FILES) { try { out[f] = readFile(dir, f); } catch { /* not there */ } }
+  return out;
+}
+
+/** A skill's files as one hash: tells an untouched copy from an edited one. Before the layers every skill had prompt.md missing. */
+const filesHash = (files) => hashOf(...FILES.slice(0, -1).map((f) => files[f]), ...(files['prompt.md'] === undefined ? [] : [files['prompt.md']]));
+
+/** A whole skill folder's files as one hash, or null when it has no SKILL.md. */
 export function folderHash(dir) {
-  try { return hashOf(...FILES.map((f) => readFile(dir, f))); } catch { return null; }
+  const files = present(dir);
+  return files['SKILL.md'] === undefined ? null : filesHash(files);
 }
 
 /** SKILL.md with another name (and, when given, another title): agents want the name to be the folder's. */
@@ -89,17 +111,23 @@ export function renamed(text, name, title = null) {
   return t;
 }
 
-/** A skill folder's files, its SKILL.md named name: { file: text }. A missing file other than register.json throws. */
-export function filesAs(dir, name, title = null) {
-  const out = {};
-  for (const f of FILES) {
-    try { out[f] = readFile(dir, f); } catch (e) { if (f !== 'register.json') throw e; }
-  }
-  out['SKILL.md'] = renamed(out['SKILL.md'], name, title);
-  return out;
+/** SKILL.md of one of the app's skills as a copy outside the plugin has it: the skills it uses by their prefixed names. */
+export function withAppNames(text) {
+  return String(text).replace(new RegExp(`^(---\\r?\\n[\\s\\S]*?^\\s+${USES}:)([^\\r\\n]*)`, 'm'),
+    (_, key, list) => `${key} ${list.trim().split(/\s+/).filter(Boolean).map((n) => (n.startsWith(APP_PREFIX) ? n : APP_PREFIX + n)).join(' ')}`);
 }
 
-const filesHash = (files) => hashOf(...FILES.map((f) => files[f]));
+/**
+ * A skill folder's files, its SKILL.md named name: { file: text }. A missing SKILL.md throws.
+ * app: the folder is one of the app's, so the skills it uses get their prefixed names.
+ */
+export function filesAs(dir, name, title = null, { app = false } = {}) {
+  const out = present(dir);
+  if (out['SKILL.md'] === undefined) throw new Error('SKILL.md');
+  out['SKILL.md'] = renamed(out['SKILL.md'], name, title);
+  if (app) out['SKILL.md'] = withAppNames(out['SKILL.md']);
+  return out;
+}
 
 /**
  * Writes a skill's files into a new folder dest: into a temp folder first, renamed into place, so a
@@ -118,36 +146,57 @@ export function writeSkill(files, dest, { mode } = {}) {
   }
 }
 
-/** { skill } or { problem: { code, file? } }. name: the skill's name in the app, the folder's unless given. */
+/**
+ * { skill } or { problem: { code, file? } }. name: the skill's name in the app, the folder's unless given.
+ * skill: { name, from, dir, plugin?, layer, title, description, input, output, uses, system (SKILL.md's
+ * instructions), prompt (a step's prompt.md), prompts (a skill from before the layers: one per kind of unit),
+ * register, maxOutputTokens? }.
+ */
 export function readSkill(dir, from, name = path.basename(dir)) {
   let main;
   try { main = parseFrontMatter(readFile(dir, 'SKILL.md')); } catch { return { problem: { code: 'missing_file', file: 'SKILL.md' } }; }
   const { meta, body } = main;
   const extra = meta.metadata && typeof meta.metadata === 'object' ? meta.metadata : {};
-  const output = extra.output || 'notes';
   if (meta.name !== path.basename(dir)) return { problem: { code: 'bad_name' } };
-  if (!OUTPUTS[output]) return { problem: { code: 'bad_output' } };
-  const prompts = {};
-  for (const level of LEVELS) {
-    try { prompts[level] = readFile(dir, `${level}.md`).trim(); } catch { return { problem: { code: 'missing_file', file: `${level}.md` } }; }
-  }
   let register = null;
   try { register = JSON.parse(readFile(dir, 'register.json')); } catch { /* none: {{register}} stays empty */ }
   if (!register || typeof register !== 'object' || Array.isArray(register)) register = null;
-  const maxOut = Number(extra['max-output-tokens']);
-  return { skill: {
+  const maxRaw = extra['max-output-tokens'];
+  const maxOut = Number(maxRaw);
+  const base = {
     name, from, dir,
     // The app's skills are the plugin's too: the name the plugin gives it.
     ...(from === 'app' && { plugin: path.basename(dir) }),
     title: extra.title || name,
     description: meta.description || '',
-    output,
     ...(Number.isInteger(maxOut) && maxOut > 0 && { maxOutputTokens: maxOut }),
+    maxRaw,
     system: body,
-    prompts,
     register,
-    hash: { skill: hashOf(body, output, extra['max-output-tokens']), levels: Object.fromEntries(LEVELS.map((l) => [l, hashOf(prompts[l])])) },
-  } };
+  };
+  const layer = extra['docket-notebooks-layer'];
+  if (layer === undefined) {
+    const output = extra.output || 'notes';
+    if (!OUTPUTS[output]) return { problem: { code: 'bad_output' } };
+    const prompts = {};
+    for (const level of LEVELS) {
+      try { prompts[level] = readFile(dir, `${level}.md`).trim(); } catch { return { problem: { code: 'missing_file', file: `${level}.md` } }; }
+    }
+    return { skill: { ...base, layer: 'legacy', input: null, output, uses: [], prompts,
+      hash: { skill: hashOf(body, output, maxRaw), levels: Object.fromEntries(LEVELS.map((l) => [l, hashOf(prompts[l])])) } } };
+  }
+  if (!LAYERS.includes(layer)) return { problem: { code: 'bad_layer' } };
+  const input = extra['docket-notebooks-input'];
+  const output = extra['docket-notebooks-output'];
+  if (!INPUTS.includes(input)) return { problem: { code: 'bad_input' } };
+  if (!OUTPUTS[output]) return { problem: { code: 'bad_output' } };
+  const uses = String(extra[USES] || '').split(/\s+/).filter(Boolean);
+  if ((layer === 'function') !== (uses.length === 0) || uses.some((u) => !NAME.test(u))) return { problem: { code: 'bad_uses' } };
+  let prompt = null;
+  if (layer === 'step') {
+    try { prompt = readFile(dir, 'prompt.md').trim(); } catch { return { problem: { code: 'missing_file', file: 'prompt.md' } }; }
+  }
+  return { skill: { ...base, layer, input, output, uses, prompt } };
 }
 
 export class Skills {
@@ -232,12 +281,56 @@ export class Skills {
     if (root) {
       const dirs = place === 'claude' ? subdirs(root).map((n) => path.join(root, n))
         : [...subdirs(root).map((n) => path.join(root, n)), ...subdirs(root).flatMap((c) => subdirs(path.join(root, c)).map((n) => path.join(root, c, n)))];
-      // Only folders written as summary skills (an output shape in the metadata); others are for other work.
+      // Only folders written as summary skills (a layer, or before the layers an output shape, in the metadata); others are for other work.
       for (const d of dirs) {
-        try { if (parseFrontMatter(readFile(d, 'SKILL.md')).meta.metadata?.output) names.add(path.basename(d)); } catch { /* not a skill */ }
+        try {
+          const extra = parseFrontMatter(readFile(d, 'SKILL.md')).meta.metadata;
+          if (extra?.['docket-notebooks-layer'] || extra?.output) names.add(path.basename(d));
+        } catch { /* not a skill */ }
       }
     }
     return [...names].sort().map((n) => this.get(n)).filter(Boolean);
+  }
+
+  /**
+   * A step skill with what it uses, ready for one kind of unit: { recipe } or { problem: { code, skill, ... } }
+   * when the skill is not there, does not fit the step (layers.js slotProblem), or uses a skill that is missing
+   * or of a layer it can't use. recipe: { name, from, dir, plugin?, title, layer, output, maxOutputTokens?,
+   * system, prompt, register, uses: [{ name, layer, from, dir, body }], hash: { skill, level, step } }.
+   */
+  compose(name, slot) {
+    const step = this.get(name);
+    const p = slotProblem(slot, step);
+    if (p) return { problem: { ...p, skill: name } };
+    const own = { name, from: step.from, dir: step.dir, ...(step.plugin && { plugin: step.plugin }), title: step.title, layer: step.layer,
+      ...(step.maxOutputTokens && { maxOutputTokens: step.maxOutputTokens }), system: step.system, register: step.register };
+    const level = SLOTS[slot].level;
+    if (step.layer === 'legacy') {
+      return { recipe: { ...own, output: slot === 'piece' ? 'notes' : step.output, prompt: step.prompts[level], uses: [],
+        hash: { skill: step.hash.skill, level: step.hash.levels[level], step: null } } };
+    }
+    const uses = [];
+    const add = (owner, names, layers, depth = 0) => {
+      for (const n of names) {
+        const u = this.used(owner, n);
+        if (!u) return { code: 'uses_missing', use: n };
+        if (!layers.includes(u.layer)) return { code: 'uses_layer', use: u.name, layer: u.layer };
+        if (!uses.some((x) => x.name === u.name)) uses.push(u);
+        if (u.layer === 'module' && depth === 0) { const e = add(u, u.uses, ['function'], 1); if (e) return e; }
+      }
+      return null;
+    };
+    const e = add(step, step.uses, ['function', 'module']);
+    if (e) return { problem: { ...e, skill: name } };
+    return { recipe: { ...own, output: step.output, prompt: step.prompt,
+      uses: uses.map((u) => ({ name: u.name, layer: u.layer, from: u.from, dir: u.dir, body: u.system })),
+      hash: { skill: hashOf(...uses.flatMap((u) => [u.system, u.output]), step.maxRaw), level: hashOf(step.prompt), step: hashOf(step.system) } } };
+  }
+
+  /** A skill another skill uses: the app's skills use the app's; others the skill by that name, else the app's by it. */
+  used(owner, name) {
+    if (owner.from === 'app') return this.get(name.startsWith(APP_PREFIX) ? name : APP_PREFIX + name);
+    return this.get(name) || (name.startsWith(APP_PREFIX) ? null : this.get(APP_PREFIX + name));
   }
 
   /** The app's own skills: { name (docket-notebooks-<folder>), dir }. */
@@ -266,7 +359,7 @@ export class Skills {
   installState(target) {
     const record = this.installed()[target] || {};
     return this.appSkills().map(({ name, dir }) => {
-      const now = filesHash(filesAs(dir, name));
+      const now = filesHash(filesAs(dir, name, null, { app: true }));
       const f = this.find(target, name);
       if (!f) return { name, state: 'missing' };
       const own = f.dir && path.dirname(f.dir) === this.installRoot(target);
@@ -292,7 +385,7 @@ export class Skills {
     for (const { name, state } of this.installState(target)) {
       if (state === 'current') continue;
       if (state === 'edited') { out.kept.push(name); continue; }
-      const files = filesAs(dirs[name], name);
+      const files = filesAs(dirs[name], name, null, { app: true });
       const dest = path.join(into, name);
       if (state === 'new_version') {
         const old = path.join(into, `.${name}.old-${crypto.randomBytes(4).toString('hex')}`);
@@ -318,7 +411,7 @@ export class Skills {
     let n = 2;
     while (this.find(target, `${name}-${n}`) || exists(path.join(into, `${name}-${n}`))) n += 1;
     const as = `${name}-${n}`;
-    writeSkill(filesAs(dir, as), path.join(into, as));
+    writeSkill(filesAs(dir, as, null, { app: true }), path.join(into, as));
     this.record(target, as, folderHash(path.join(into, as)));
     return as;
   }
@@ -332,7 +425,8 @@ export class Skills {
 
   /**
    * Copy to customise: writes a skill under a new name into the user's own skills folder, to be changed
-   * there and picked for a summary method. The app's names (docket-notebooks-...) are not taken.
+   * there and picked for a summary method (a step skill) or named in a copied step or module (a function or
+   * module skill). The app's names (docket-notebooks-...) are not taken.
    * Returns { name, dir } or { error }.
    */
   copy(name, as) {
@@ -342,7 +436,7 @@ export class Skills {
     const into = this.ownRoot();
     const dest = path.join(into, as);
     if (this.get(as) || exists(dest)) return { error: 'taken' };
-    writeSkill(filesAs(skill.dir, as, `${skill.title} (${as})`), dest);
+    writeSkill(filesAs(skill.dir, as, `${skill.title} (${as})`, { app: skill.from === 'app' }), dest);
     return { name: as, dir: dest };
   }
 }

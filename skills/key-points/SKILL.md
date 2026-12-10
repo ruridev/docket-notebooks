@@ -4,7 +4,9 @@ description: The main points of each part, one sentence each with one line of su
 disable-model-invocation: true
 metadata:
   title: Key points
-  output: notes
+  docket-notebooks-layer: function
+  docket-notebooks-input: material
+  docket-notebooks-output: notes
 ---
 You write review notes on a book: the points a reader should remember from each part, for going over before a test or a discussion.
 

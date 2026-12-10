@@ -1,7 +1,8 @@
 // Settings as the page sends them, the memory check, and the settings API with a stand-in Hermes.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSettings, DEFAULTS } from '../server/settings.js';
+import { checkSettings, DEFAULTS, Settings, stepProblemFor } from '../server/settings.js';
+import { Skills } from '../server/skills.js';
 import { memoryWait } from '../server/memory.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,25 +11,28 @@ import { startServer, tmpDir, ROOT } from './helpers.js';
 import { modelServer } from './model-server.js';
 
 const conn = { id: 'c1', kind: 'hermes', name: 'Hermes', baseUrl: 'http://127.0.0.1:8080/v1' };
-const method = { id: 'm1', name: 'Study', connection: 'c1', model: 'local-model', skill: 'docket-notebooks-study-notes' };
+const STEPS = { part: 'docket-notebooks-study-notes-part', piece: 'docket-notebooks-study-notes-piece', join: 'docket-notebooks-study-notes-join', book: 'docket-notebooks-study-notes-book' };
+const method = { id: 'm1', name: 'Study', connection: 'c1', model: 'local-model', steps: STEPS };
+// Every step skill fits but those not named after study notes.
+const CHECK = { stepProblem: (step, name) => (name === STEPS[step] ? null : { code: 'not_found' }) };
 const FAKE_HERMES = path.join(ROOT, 'test', 'fake-hermes.js');
 
 test('settings are checked field by field', () => {
-  const ok = checkSettings({ connections: [conn], methods: [method] }, { skillNames: ['docket-notebooks-study-notes'] }).settings;
+  const ok = checkSettings({ connections: [conn], methods: [method] }, CHECK).settings;
   assert.deepEqual(ok.connections[0], { ...conn, bin: 'hermes' });
   assert.deepEqual(ok.methods[0], { ...method, description: '', effort: '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 });
   assert.deepEqual(ok.memory, DEFAULTS.memory);
-  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, skill: 'nope' }] }, { skillNames: ['docket-notebooks-study-notes'] }).error, 'method_skill');
-  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, connection: 'zz' }] }, { skillNames: ['docket-notebooks-study-notes'] }).error, 'method_connection');
+  assert.deepEqual(checkSettings({ connections: [conn], methods: [{ ...method, steps: { ...STEPS, join: 'nope' } }] }, CHECK), { error: 'method_skill', at: 0, step: 'join', problem: { code: 'not_found' } });
+  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, connection: 'zz' }] }, CHECK).error, 'method_connection');
   assert.equal(checkSettings({ connections: [{ ...conn, kind: 'cloud' }] }).error, 'connection');
   // A model server is given as an http(s) address; OpenCode needs a model for each method.
   assert.deepEqual(checkSettings({ connections: [{ ...conn, baseUrl: 'file:///etc/passwd' }] }), { error: 'base_url', at: 0 });
   assert.equal(checkSettings({ connections: [{ ...conn, kind: 'opencode' }] }).settings.connections[0].baseUrl, conn.baseUrl);
-  assert.deepEqual(checkSettings({ connections: [{ ...conn, kind: 'opencode' }], methods: [{ ...method, model: '' }] }, { skillNames: ['docket-notebooks-study-notes'] }), { error: 'method_model', at: 0 });
+  assert.deepEqual(checkSettings({ connections: [{ ...conn, kind: 'opencode' }], methods: [{ ...method, model: '' }] }, CHECK), { error: 'method_model', at: 0 });
   // Hermes falls back on the model in its own settings.
-  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, model: '' }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings.methods[0].model, '');
+  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, model: '' }] }, CHECK).settings.methods[0].model, '');
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', baseUrl: 'http://x' }] }).settings.connections[0].baseUrl, undefined);
-  const odd = checkSettings({ connections: [conn], methods: [{ ...method, effort: 'max', contextTokens: -5, extra: 1 }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings.methods[0];
+  const odd = checkSettings({ connections: [conn], methods: [{ ...method, effort: 'max', contextTokens: -5, extra: 1 }] }, CHECK).settings.methods[0];
   assert.equal(odd.effort, '');
   assert.equal(odd.contextTokens, 32768);
   assert.equal(odd.extra, undefined);
@@ -82,19 +86,43 @@ test('where skills are read from is one of the app, Claude Code and Hermes', () 
 });
 
 test('a skill can be read from the settings page, and only a skill by its name', async () => {
-  const { skill } = (await s.call('/api/skills/docket-notebooks-study-notes')).data;
-  assert.deepEqual([skill.dir, skill.problem], [null, null]);
+  const { skill } = (await s.call('/api/skills/docket-notebooks-study-notes-part')).data;
+  assert.deepEqual([skill.dir, skill.problem, skill.layer, skill.input, skill.output, skill.uses, skill.prompts], [null, null, 'step', 'part-text', 'notes', ['study-notes'], null]);
   assert.ok(skill.register.ko);
-  assert.deepEqual(Object.keys(skill.prompts), ['section', 'chunk', 'combine', 'book']);
+  assert.match(skill.prompt, /{{text}}/);
+  const fn = (await s.call('/api/skills/docket-notebooks-study-notes')).data.skill;
+  assert.deepEqual([fn.layer, fn.input, fn.prompt], ['function', 'material', null]);
   assert.equal((await s.call('/api/skills/nope')).status, 404);
   assert.equal((await s.call('/api/skills/..%2Fsettings')).status, 404);
 });
 
+test('a method takes for each step only a step skill that fits it, and keeps a skill from before the layers only where it had one', async () => {
+  const put = (steps) => s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [conn], methods: [{ ...method, steps }] } } });
+  assert.deepEqual((await put({ ...STEPS, part: 'docket-notebooks-study-notes' })).data, { error: 'method_skill', at: 0, step: 'part', problem: { code: 'not_step', layer: 'function' } });
+  assert.deepEqual((await put({ ...STEPS, join: STEPS.part })).data.problem, { code: 'bad_input', input: 'part-text', want: 'part-inputs' });
+  assert.equal((await put({ ...STEPS, book: 'docket-notebooks-overview-book' })).status, 200);
+  // A skill written the old way, in data/skills: kept in a method saved with it, refused as a new pick.
+  const old = path.join(s.dataDir, 'skills', 'my-notes');
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, 'SKILL.md'), '---\nname: my-notes\ndescription: Mine.\nmetadata:\n  output: notes\n---\nBe brief.');
+  for (const l of ['section', 'chunk', 'combine', 'book']) fs.writeFileSync(path.join(old, `${l}.md`), `Do ${l}.`);
+  assert.deepEqual((await put({ ...STEPS, part: 'my-notes' })).data.problem, { code: 'legacy' });
+  assert.equal((await s.call('/api/settings')).data.skills.find((k) => k.name === 'my-notes').layer, 'legacy');
+  // A method saved before the layers with that skill, as the settings file has it: read with it in every step.
+  const skills = new Skills({ appDir: path.join(ROOT, 'skills'), dataDir: path.join(s.dataDir, 'skills') });
+  const file = path.join(tmpDir('settings'), 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ connections: [conn], methods: [{ ...method, steps: undefined, skill: 'my-notes' }] }));
+  const saved = new Settings(file);
+  const stepProblem = stepProblemFor(skills, () => saved.get().methods);
+  assert.equal(checkSettings(saved.get(), { stepProblem }).settings.methods[0].steps.join, 'my-notes');
+  assert.equal(checkSettings({ ...saved.get(), methods: [{ ...saved.get().methods[0], id: 'other' }] }, { stepProblem }).error, 'method_skill');
+});
+
 test('a Claude Code connection is kept with its command', () => {
-  const r = checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'Claude' }], methods: [{ id: 'm2', name: 'Detailed', connection: 'c2', model: 'opus', effort: 'high', skill: 'docket-notebooks-study-notes' }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings;
+  const r = checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'Claude' }], methods: [{ id: 'm2', name: 'Detailed', connection: 'c2', model: 'opus', effort: 'high', steps: STEPS }] }, CHECK).settings;
   assert.deepEqual(r.connections[0], { id: 'c2', kind: 'claude', name: 'Claude', bin: 'claude' });
   assert.equal(r.methods[0].effort, 'high');
-  assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C' }], methods: [{ id: 'm', name: 'M', connection: 'c2', effort: 'on', skill: 'docket-notebooks-study-notes' }] }, { skillNames: ['docket-notebooks-study-notes'] }).settings.methods[0].effort, '');
+  assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C' }], methods: [{ id: 'm', name: 'M', connection: 'c2', effort: 'on', steps: STEPS }] }, CHECK).settings.methods[0].effort, '');
 });
 
 test('a Hermes connection may name its run records folder, as a full path or under ~/', () => {
@@ -114,14 +142,15 @@ test('the settings page copies a skill to customise, and installs into OpenCode 
     const got = (await app.call('/api/settings')).data;
     assert.equal(got.skillPlaces.where, 'app');
     assert.deepEqual([got.skillPlaces.places.claude.available, got.skillPlaces.places.hermes.available], [true, false]);
-    assert.deepEqual([got.installs.opencode.available, got.installs.opencode.skills.map((s) => s.state), got.installs.hermes.available], [true, ['missing', 'missing', 'missing', 'missing'], false]);
+    const all = got.skills.length;
+    assert.deepEqual([got.installs.opencode.available, got.installs.opencode.skills.length, got.installs.opencode.skills.every((s) => s.state === 'missing'), got.installs.hermes.available], [true, all, true, false]);
     assert.ok(!fs.existsSync(path.join(opencode, 'skills')));
     assert.ok(!fs.existsSync(path.join(claude, 'skills')));
     assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'hermes' } })).status, 400);
     assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'hermes' } })).status, 400);
     assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'claude' } })).status, 400);
     const put = (await app.call('/api/skills/install', { method: 'POST', body: { target: 'opencode' } })).data;
-    assert.deepEqual([put.installed.length, put.installs.opencode.skills.every((s) => s.state === 'current')], [4, true]);
+    assert.deepEqual([put.installed.length, put.installs.opencode.skills.every((s) => s.state === 'current')], [all, true]);
     assert.ok(fs.existsSync(path.join(opencode, 'skills', 'docket-notebooks-study-notes', 'SKILL.md')));
     assert.equal((await app.call('/api/skills/install-as', { method: 'POST', body: { target: 'opencode', name: 'docket-notebooks-study-notes' } })).status, 409);
 

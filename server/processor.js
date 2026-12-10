@@ -9,10 +9,12 @@
 //   transient  tries + 1; tried again after RETRY_DELAYS (±20%); failed for good after MAX_TRIES
 //   permanent  failed at once
 // A failed unit waits for "try again"; the parts above it wait for it.
-// A book whose skill is not there (renamed, removed, in a folder not picked) waits, as for a missing command,
-// and goes on once the skill is back; other books go on meanwhile.
+// A book whose next unit's step skill is not there (renamed, removed, in a folder not picked), or no longer
+// fits its step (another layer, input or output, or a skill it uses missing), waits, as for a missing command,
+// with the reason kept, and goes on once the skill is back or fixed; other books go on meanwhile.
 import crypto from 'node:crypto';
 import { OUTPUTS } from './outputs.js';
+import { slotOf, stepsOf } from './layers.js';
 import { buildCall, inLanguage } from './prompt.js';
 import { ProviderError } from './providers/error.js';
 import { estimateTokens } from './tokens.js';
@@ -117,8 +119,10 @@ export class Processor {
       if (plan.units.every((u) => u.status === 'done' || u.status === 'canceled')) { this.finishBook(book, plan); continue; }
       const next = this.nextUnit(plan, now);
       if (!next.unit) { if (next.soonest) soonest = Math.min(soonest ?? Infinity, next.soonest); this.waits.delete(book.id); continue; }
-      if (!this.skills.get(book.method.skill)) {
-        this.waits.set(book.id, { kind: 'skill', skill: book.method.skill });
+      const composed = this.recipe(book, next.unit);
+      if (composed.problem) {
+        const { code, skill, ...why } = composed.problem;
+        this.waits.set(book.id, { kind: 'skill', skill, step: slotOf(next.unit.kind), ...(code !== 'not_found' && { problem: { code, ...why } }) });
         continue;
       }
       const provider = this.providerFor(book.method);
@@ -148,9 +152,15 @@ export class Processor {
     this.current.ctrl.abort();
   }
 
+  /** The step skill a unit is written with, and what it uses: skills.js compose. */
+  recipe(book, unit) {
+    const slot = slotOf(unit.kind);
+    return this.skills.compose(stepsOf(book.method)[slot], slot);
+  }
+
   async run(book, plan, unit, provider) {
     const started = this.now();
-    const skill = this.skills.get(book.method.skill);
+    const skill = this.recipe(book, unit).recipe;
     // Gone since the step looked: the unit waits; the next step says why.
     if (!skill) { unit.status = 'pending'; return; }
     try {
@@ -172,7 +182,7 @@ export class Processor {
       // long one finishes instead of being cut off and written again from the start.
       const room = book.method.contextTokens - estimateTokens(call.system + call.user) - 512;
       const maxTokens = unit.kind === 'combine' || unit.kind === 'book' ? Math.max(base, Math.min(base * 2, room)) : base;
-      const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, skill: { name: skill.name, from: skill.from, dir: skill.dir, plugin: skill.plugin }, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
+      const answer = await provider.call({ system: call.system, user: call.user, schema: call.schema, skill: { name: skill.name, from: skill.from, dir: skill.dir, plugin: skill.plugin, uses: skill.uses.map(({ name, from, dir }) => ({ name, from, dir })) }, maxTokens, timeoutMs: (book.method.timeoutSec || 600) * 1000, signal: ctrl.signal });
       const data = OUTPUTS[call.output].check(answer.json);
       if (!data) throw Object.assign(new ProviderError('transient', 'bad_output'), { raw: answer.raw, model: answer.model });
       if (!inLanguage(call.output, data, book.method.language)) throw Object.assign(new ProviderError('transient', 'wrong_language'), { raw: answer.raw, model: answer.model });
@@ -183,13 +193,15 @@ export class Processor {
         title, registerHash,
         unit: unit.id, node: unit.node, kind: unit.kind, output: call.output, data,
         method: book.method.name, connection: book.method.connection.kind, model: answer.model || book.method.model || '',
-        effort: book.method.effort || '', skill: skill.name, skillFrom: skill.from, skillHash: skill.hash.skill, levelHash: skill.hash.levels[unit.kind], language: book.method.language,
+        effort: book.method.effort || '', skill: skill.name, skillFrom: skill.from, uses: skill.uses.map((u) => u.name),
+        skillHash: skill.hash.skill, levelHash: skill.hash.level, stepHash: skill.hash.step, language: book.method.language,
         inputTokens: answer.usage?.input ?? null, outputTokens: answer.usage?.output ?? null, ms, at: new Date(this.now()).toISOString(), hint: unit.hint || null,
       });
       this.work.addAttempt(book.id, unit.id, { at: new Date(started).toISOString(), ok: true, model: answer.model || '', ms, tokens: answer.usage || null, raw: answer.raw });
       unit.status = 'done';
       unit.skillHash = skill.hash.skill;
-      unit.levelHash = skill.hash.levels[unit.kind];
+      unit.levelHash = skill.hash.level;
+      unit.stepHash = skill.hash.step;
       unit.registerHash = registerHash;
       unit.title = title;
       delete unit.retryAt;

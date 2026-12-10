@@ -59,8 +59,11 @@ test('every unit runs once, inputs before the parts made from them, and the book
   assert.match(seen[0], /<source>\nOne\n/);
   assert.match(seen[2], /Summary of One:\n<source>/);
   const r = app.work.result(app.id, units(app)[0].id);
-  const skill = new Skills({ appDir: path.join(ROOT, 'skills') }).get('docket-notebooks-study-notes');
-  assert.deepEqual([r.method, r.connection, r.skill, r.skillFrom, r.skillHash, r.levelHash, r.language, r.rev], ['Test', 'test', 'docket-notebooks-study-notes', 'app', skill.hash.skill, skill.hash.levels.section, 'en', 1]);
+  const { hash } = new Skills({ appDir: path.join(ROOT, 'skills') }).compose('docket-notebooks-study-notes-part', 'part').recipe;
+  assert.deepEqual([r.method, r.connection, r.skill, r.skillFrom, r.uses, r.skillHash, r.levelHash, r.stepHash, r.language, r.rev],
+    ['Test', 'test', 'docket-notebooks-study-notes-part', 'app', ['docket-notebooks-study-notes'], hash.skill, hash.level, hash.step, 'en', 1]);
+  // The step's request carries the instructions of the skill it uses.
+  assert.match(seen[0], /^<skill name="docket-notebooks-study-notes" layer="function">\nYou write study notes/);
   assert.equal(app.work.attempts(app.id, units(app)[0].id)[0].ok, true);
   assert.deepEqual(app.runs.nodeStates(app.books.get(app.id)), { n1: 'done', n2: 'done', book: 'done' });
 });
@@ -370,8 +373,9 @@ test('notes from numbered skill versions are current when written with the last 
   const app = await setup();
   await runAll(app);
   await app.processor.step();
+  // As a book, its plan and its results were kept before: one skill for the method, numbers, no hashes.
+  app.books.update(app.id, (b) => { b.method.skill = 'docket-notebooks-study-notes'; delete b.method.steps; });
   const book = app.books.get(app.id);
-  // As a plan and its results were kept before: numbers, no hashes.
   const units = app.work.plan(app.id).units;
   const numbered = (u, skillVersion, levelVersion) => {
     const r = app.work.result(app.id, u.id);
@@ -436,21 +440,23 @@ test('the provider is told which skill writes the notes and where it was read fr
   const inHermes = new Skills({ appDir: path.join(ROOT, 'skills'), places: { hermes }, where: () => 'hermes' });
   inHermes.install('hermes');
   await runAll(await setup({ provider, skillsOpts: { places: { hermes }, where: () => 'hermes' } }));
-  assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes@hermes:true']);
+  const seenSteps = ['docket-notebooks-study-notes-part', 'docket-notebooks-study-notes-book'];
+  assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@hermes:true`));
   skillsSeen.length = 0;
   await runAll(await setup({ provider }));
-  assert.deepEqual([...new Set(skillsSeen)], ['docket-notebooks-study-notes@app:true']);
+  assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@app:true`));
 });
 
 test('a book whose skill is not there waits, without failing, and goes on once the skill is back', async () => {
   const app = await setup();
-  app.books.update(app.id, (b) => { b.method.skill = 'docket-notebooks-gone'; });
+  const steps = app.books.get(app.id).method.steps;
+  app.books.update(app.id, (b) => { b.method.steps = { ...steps, part: 'docket-notebooks-gone' }; });
   const r = await runAll(app);
   assert.ok(!r.worked);
   assert.ok(units(app).every((u) => u.status === 'pending' && !u.fail && u.tries === 0));
-  assert.deepEqual(app.processor.waits.get(app.id), { kind: 'skill', skill: 'docket-notebooks-gone' });
+  assert.deepEqual(app.processor.waits.get(app.id), { kind: 'skill', skill: 'docket-notebooks-gone', step: 'part' });
   assert.equal(app.runs.state(app.books.get(app.id)), 'server_wait');
-  app.books.update(app.id, (b) => { b.method.skill = 'docket-notebooks-study-notes'; });
+  app.books.update(app.id, (b) => { b.method.steps = steps; });
   await runAll(app);
   assert.ok(units(app).every((u) => u.status === 'done'));
 });

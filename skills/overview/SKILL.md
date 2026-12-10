@@ -4,7 +4,9 @@ description: A few paragraphs and the main points of each part, to skim a book o
 disable-model-invocation: true
 metadata:
   title: Short overview
-  output: outline
+  docket-notebooks-layer: function
+  docket-notebooks-input: material
+  docket-notebooks-output: outline
 ---
 You write a short overview of a book, part by part, for a reader who wants to know what each part covers and what it argues before deciding what to read.
 

@@ -1,10 +1,11 @@
 // OpenCode on this PC (opencode run), the other way to reach a local model. Tested with OpenCode 1.19.6
 // (docs/setup.md). Each call runs once in a fresh run folder (agent-run.js): a new home whose OpenCode skills
-// folder holds only the skill it needs, read-only, and none of the user's OpenCode settings. The app gives it
+// folder holds only the skills it needs, read-only, and none of the user's OpenCode settings. The app gives it
 // its whole configuration in OPENCODE_CONFIG_CONTENT: the model server (an OpenAI-compatible address from the
 // connection) and the model, every tool off, and no sharing or updating.
-//   - The skill is called with --command <name>, which puts the skill's instructions in the message itself,
-//     so no tool is needed to read it; the level's prompt and the answer's schema come on stdin.
+//   - The step skill is called with --command <name>, which puts the skill's instructions in the message itself,
+//     so no tool is needed to read it; the request (the instructions of the skills the step uses and the step's
+//     prompt) and the answer's schema come on stdin.
 //   - --title is always given: without it OpenCode asks the model for a title in a second call alongside.
 //   - Auto-update, the models list download and LSP downloads are off; OpenCode's own database
 //     (OPENCODE_DB) is in the run folder, the app's alone, and goes with it.
@@ -76,7 +77,7 @@ export function createOpencode(connection, { model = '', contextTokens = 0 } = {
     return listModels(baseUrl);
   }
 
-  /** skill: { name, dir } of the skill that writes a summary, or null. */
+  /** skill: { name, dir, uses } of the step skill that writes a summary, or null. */
   async function call({ system, user, schema, skill = null, maxTokens, timeoutMs, signal }) {
     await check();
     if (!model) throw new ProviderError('infra', 'no_model', 'no model is set for this summary method');
@@ -102,7 +103,7 @@ export function createOpencode(connection, { model = '', contextTokens = 0 } = {
       OPENCODE_CONFIG_CONTENT: JSON.stringify(configOf({ baseUrl, model, contextTokens, maxTokens })),
     };
     const { code, out, err } = await runRecorded({ cmd, args: argv, env, cwd: run.work, stdin: message, dir: runsDir,
-      header: runHeader({ agent: 'opencode', skill: skill?.name, model, prompt: message, meta: { command: skill?.name || null, title } }), timeoutMs, signal, onEnd: run.remove });
+      header: runHeader({ agent: 'opencode', skill, model, prompt: message, meta: { command: skill?.name || null, title } }), timeoutMs, signal, onEnd: run.remove });
     const r = readEvents(out);
     if (code !== 0 || r.error) {
       throw Object.assign(new ProviderError('transient', 'server_error', (r.error || err || `exit ${code}`).slice(0, 300)), { raw: r.text || out });

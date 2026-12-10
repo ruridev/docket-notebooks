@@ -4,7 +4,9 @@ description: Detailed notes that save you reading the original, with the reasons
 disable-model-invocation: true
 metadata:
   title: Study notes
-  output: notes
+  docket-notebooks-layer: function
+  docket-notebooks-input: material
+  docket-notebooks-output: notes
 ---
 You write study notes on a book for a reader who wants to learn what it says without reading it all.
 

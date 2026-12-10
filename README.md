@@ -9,7 +9,7 @@ docket-notebooks is a local web app for studying. Add a book file from your PC (
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
 - **Bottom up**: long parts are read in pieces, chapters are written from their sections, and the book summary comes last. One model call at a time, and only while enough memory is free.
 - **Read as you go**: each part shows its notes as soon as they are done, with every attempt and its raw answer one click away.
-- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app, also as a Claude Code plugin (`/plugin install docket-notebooks@docket-notebooks` after `/plugin marketplace add ruridev/docket-notebooks`); copy one under a new name to change it, or install them into OpenCode or Hermes Agent to use them there.
+- **Your way of summarizing**: summary methods pair a model with skills that say how the notes are written, in three layers: function skills that do one thing, module skills that use them together, and a step skill for each step of a summary, each with a fixed input and output. Skills for four styles come with the app, also as a Claude Code plugin (`/plugin install docket-notebooks@docket-notebooks` after `/plugin marketplace add ruridev/docket-notebooks`); copy one of any layer under a new name to change it, or install them into OpenCode or Hermes Agent to use them there.
 
 Everything runs on your machine. The book file itself is never copied or changed, and nothing is sent anywhere except to the model you set up.
 

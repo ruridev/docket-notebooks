@@ -3,9 +3,10 @@
 import { buildPlan, inputBudget } from './plan.js';
 import { estimateTokens } from './tokens.js';
 import { detectLanguage } from './methods.js';
-import { LEVELS } from './skills.js';
 import { registerHashOf } from './processor.js';
 import { hashesFromVersions } from './legacy.js';
+import { SLOTS, SLOT_NAMES, stepsOf } from './layers.js';
+import { usesText } from './prompt.js';
 
 const MIN_BUDGET = 500;
 
@@ -45,35 +46,45 @@ export class Runs {
    * keep them yet. Notes from numbered skill versions get theirs from server/legacy.js.
    */
   hashesOf(book, unit) {
-    if (unit.skillHash === undefined || unit.levelHash === undefined || unit.registerHash === undefined) {
+    if (unit.skillHash === undefined || unit.levelHash === undefined || unit.registerHash === undefined || unit.stepHash === undefined) {
       const r = this.work.result(book.id, unit.id);
       const legacy = r && r.skillHash === undefined ? hashesFromVersions(book.method?.skill, unit.kind, r.skillVersion, r.levelVersion) : {};
       unit.skillHash = r?.skillHash ?? legacy.skillHash ?? null;
       unit.levelHash = r?.levelHash ?? legacy.levelHash ?? null;
       unit.registerHash = r?.registerHash ?? null;
+      unit.stepHash = r?.stepHash ?? null;
       delete unit.skillVersion;
       delete unit.levelVersion;
     }
     return unit;
   }
 
-  /** What a unit is compared with: the skill's hashes now, and the register text it would get now. */
+  /**
+   * What a unit is compared with, for each kind of unit: the hashes of its step skill now (skills.js compose)
+   * and the register text it would get now; null for a kind whose step skill can't be used now.
+   */
   currentOf(book) {
-    const skill = this.skills.get(book.method?.skill);
-    if (!skill) return null;
-    return { skill: skill.hash.skill, levels: skill.hash.levels, register: registerHashOf(skill.register ? skill.register[book.method.language] || skill.register.default || '' : '') };
+    if (!book.method) return {};
+    const steps = stepsOf(book.method);
+    return Object.fromEntries(SLOT_NAMES.map((slot) => {
+      const r = this.skills.compose(steps[slot], slot).recipe;
+      return [SLOTS[slot].level, r ? { ...r.hash, register: registerHashOf(r.register ? r.register[book.method.language] || r.register.default || '' : '') } : null];
+    }));
   }
 
   /**
-   * Written with other instructions than the skill has now: its SKILL.md, the level file this unit used,
-   * or the register text (notes written before that was kept count by the rest only).
+   * Written with other instructions than its step skill has now: what the skills it uses say, the step's
+   * prompt.md (the level file, for a skill from before the layers), the step's own SKILL.md, or the register
+   * text. Notes written before the step's SKILL.md or the register text was kept count by the rest only.
    */
   isOld(book, unit, current = this.currentOf(book)) {
-    if (!current) return false;
+    const c = current[unit.kind];
+    if (!c) return false;
     const h = this.hashesOf(book, unit);
     if (h.skillHash === null) return false;
-    return h.skillHash !== current.skill || h.levelHash !== current.levels[unit.kind]
-      || (h.registerHash != null && h.registerHash !== current.register);
+    return h.skillHash !== c.skill || h.levelHash !== c.level
+      || (h.registerHash != null && h.registerHash !== c.register)
+      || (h.stepHash != null && c.step != null && h.stepHash !== c.step);
   }
 
   /**
@@ -233,18 +244,23 @@ export class Runs {
     if (book.status !== 'draft') return { status: 409, body: { error: 'started' } };
     const method = this.methods().find((m) => m.id === methodId);
     if (!method) return { status: 400, body: { error: 'method' } };
-    const skill = this.skills.get(method.skill);
-    if (!skill) return { status: 400, body: { error: 'skill' } };
+    const steps = stepsOf(method);
+    const recipes = [];
+    for (const slot of SLOT_NAMES) {
+      const r = this.skills.compose(steps[slot], slot);
+      if (r.problem) return { status: 400, body: { error: 'skill', step: slot, problem: r.problem } };
+      recipes.push(r.recipe);
+    }
     const pages = this.work.pages(id);
-    const promptTokens = estimateTokens(skill.system) + Math.max(...LEVELS.map((l) => estimateTokens(skill.prompts[l]))) + 200;
-    const answerTokens = Math.min(method.maxOutputTokens, skill.maxOutputTokens || Infinity);
+    const promptTokens = Math.max(...recipes.map((r) => estimateTokens(r.system) + estimateTokens(usesText(r.uses)) + estimateTokens(r.prompt))) + 200;
+    const answerTokens = Math.min(method.maxOutputTokens, ...recipes.map((r) => r.maxOutputTokens || Infinity));
     const budget = inputBudget({ contextTokens: method.contextTokens, maxOutputTokens: answerTokens, promptTokens });
     if (budget < MIN_BUDGET) return { status: 400, body: { error: 'context_small' } };
     const plan = buildPlan(book, pages, { budget, answerTokens });
     if (!plan.bookUnit) return { status: 400, body: { error: 'empty' } };
     const snapshot = {
       id: method.id, name: method.name, connection: method.connection, model: method.model, effort: method.effort,
-      skill: skill.name,
+      steps,
       language: method.language === 'auto' ? detectLanguage(pages) : method.language,
       contextTokens: method.contextTokens, maxOutputTokens: answerTokens, timeoutSec: method.timeoutSec,
     };
@@ -322,7 +338,7 @@ export class Runs {
       const had = this.work.result(id, u.id);
       u.status = had ? 'done' : 'canceled';
       // Its hashes are read again from the result it keeps.
-      if (had) { delete u.skillHash; delete u.levelHash; delete u.registerHash; }
+      if (had) { delete u.skillHash; delete u.levelHash; delete u.registerHash; delete u.stepHash; }
       delete u.retryAt; delete u.fail; delete u.hint;
     }
     this.work.savePlan(id);

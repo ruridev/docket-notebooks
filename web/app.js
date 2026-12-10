@@ -96,6 +96,7 @@ function treeHtml(nodes) {
 /** Why the book's next part has not started, in one sentence. */
 function waitText(w) {
   if (!w) return '';
+  if (w.kind === 'skill' && w.problem) return tr('w_skill_bad', { name: w.skill, step: tr(`step_${w.step}`), why: problemText(w.problem) });
   if (w.kind === 'skill') return tr('w_skill', { name: w.skill });
   if (w.kind === 'server') return tr('w_server', { time: new Date(w.until).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) });
   if (w.kind === 'memory' && w.need != null) return tr('w_memory', { free: w.free, need: w.need });
@@ -417,6 +418,33 @@ const EFFORTS = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'], hermes:
 // Connections that pick a model: Claude Code by its aliases, Hermes and OpenCode from their model server.
 const PICKS_MODEL = ['claude', 'hermes', 'opencode'];
 const AGENTS = ['hermes', 'opencode'];
+// The steps a method picks a step skill for, with the input each gives and the outputs it takes (server/layers.js).
+const STEPS = {
+  part: { input: 'part-text', outputs: ['notes', 'outline', 'markdown'] },
+  piece: { input: 'piece-text', outputs: ['notes'] },
+  join: { input: 'part-inputs', outputs: ['notes', 'outline', 'markdown'] },
+  book: { input: 'book-inputs', outputs: ['notes', 'outline', 'markdown'] },
+};
+const LAYER_ORDER = ['step', 'module', 'function', 'legacy'];
+const DEFAULT_STYLE = 'docket-notebooks-study-notes';
+const stepsFor = (style) => Object.fromEntries(Object.keys(STEPS).map((s) => [s, `${style}-${s}`]));
+
+/** The step skills that fit a step; a skill of before the layers only when the method has it there already. */
+function stepChoices(slot, current) {
+  const want = STEPS[slot];
+  return sd.skills.filter((k) => (k.layer === 'step' && k.input === want.input && want.outputs.includes(k.output)) || (k.layer === 'legacy' && k.name === current));
+}
+
+/** Styles that have a step skill for every step (<style>-part, -piece, -join, -book): picking one fills all four. */
+function styles() {
+  const names = new Set(sd.skills.filter((k) => k.layer === 'step').map((k) => k.name));
+  return sd.skills.filter((k) => k.layer === 'step' && k.name.endsWith('-part')).map((k) => k.name.slice(0, -'-part'.length))
+    .filter((p) => Object.keys(STEPS).every((s) => names.has(`${p}-${s}`)))
+    .map((p) => ({ prefix: p, title: sd.skills.find((k) => k.name === p)?.title || p }));
+}
+
+/** Why a skill can't be used for a step, in one phrase (server/layers.js and skills.js compose). */
+const problemText = (p) => (p ? tr(`pb_${p.code}`, p) : '');
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -467,7 +495,7 @@ function methodsPane() {
       ${row(tr('f_connection'), `<select data-m="connection">${st.connections.map((c) => opt(c.id, c.name, m.connection)).join('')}</select>`)}
       ${PICKS_MODEL.includes(kind) ? row(tr('f_model'), modelCtl) : ''}
       ${EFFORTS[kind] ? row(tr('f_effort'), `<select data-m="effort">${EFFORTS[kind].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')}</select>`) : ''}
-      ${row(tr('f_skill'), `<select data-m="skill">${sd.skills.map((k) => opt(k.name, k.title, m.skill)).join('')}</select>`)}
+      ${stepRows(m)}
       ${row(tr('f_language'), `<select data-m="language">${OUT_LANGS.map((l) => opt(l, l === 'auto' ? tr('lang_auto') : LANG_NAMES[l], m.language)).join('')}</select>`)}
       <h4>${esc(tr('limits'))}</h4>
       ${row(tr('f_context'), `<input data-m="contextTokens" type="number" min="2048" value="${esc(m.contextTokens)}">`)}
@@ -477,6 +505,24 @@ function methodsPane() {
   }
   return `<h3>${esc(tr('methods'))}</h3>${st.methods.length ? listRows(st.methods, sd.sel.method, 'method') : ''}
     <p><button class="btn" type="button" data-act="addMethod">+ ${esc(tr('addMethod'))}</button></p>${form}`;
+}
+
+/**
+ * A method's skills: a style that sets every step at once, and the step skill of each step, offered only among
+ * those that fit it. A skill written before the layers (moved from the method's one skill) is said so.
+ */
+function stepRows(m) {
+  const steps = (m.steps ||= stepsFor(DEFAULT_STYLE));
+  const list = styles();
+  const style = list.find((s) => Object.keys(STEPS).every((k) => steps[k] === `${s.prefix}-${k}`))?.prefix || '';
+  const rows = Object.keys(STEPS).map((slot) => {
+    const choices = stepChoices(slot, steps[slot]);
+    const missing = choices.some((k) => k.name === steps[slot]) ? '' : opt(steps[slot], tr('step_missing', { name: steps[slot] }), steps[slot]);
+    const legacy = sd.skills.find((k) => k.name === steps[slot])?.layer === 'legacy' ? `<span class="help">${esc(tr('step_legacy'))}</span>` : '';
+    return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, k.title, steps[slot])).join('')}</select>${legacy}</span></div>`;
+  }).join('');
+  return `<h4>${esc(tr('f_steps'))}</h4><p class="help">${esc(tr('steps_help'))}</p>
+    ${row(tr('f_style'), `<select data-mstyle>${style ? '' : opt('', tr('style_mixed'), '')}${list.map((s) => opt(s.prefix, s.title, style)).join('')}</select>`)}${rows}`;
 }
 
 function connectionsPane() {
@@ -516,15 +562,21 @@ function skillsPane() {
   const done = sd.skillNote ? `<p class="help">${esc(sd.skillNote)}</p>` : '';
   const where = `<div class="form-row"><label>${esc(tr('sk_where'))}</label><select data-skills-place>${options}</select></div>`;
   const sel = sd.sel.skill || sd.skills[0]?.name;
-  const rows = `<div class="mlist">${sd.skills.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>`;
+  // Grouped by layer: steps first (what a method picks), then modules and function skills, then skills of before the layers.
+  const rows = LAYER_ORDER.map((layer) => {
+    const of = sd.skills.filter((k) => k.layer === layer);
+    return of.length ? `<h5 class="sk-layer">${esc(tr(`layer_${layer}`))}</h5><div class="mlist">${of.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>` : '';
+  }).join('');
   const k = sd.skills.find((x) => x.name === sel);
   const files = sd.skillFiles?.[sel];
   if (k && files === undefined) loadSkill(sel);
   const problem = files?.problem ? `<p class="note err">${esc(tr('sk_problem', { place: placeName(sp.where), why: tr(`sk_pb_${files.problem.code}`, { file: files.problem.file || '' }) }))}</p>` : '';
   const copy = k ? `<div class="form-row"><label>${esc(tr('sk_copy'))}</label><span class="stack"><span class="inline"><input data-sk-copy-name value="${esc(sd.copyName || '')}" placeholder="${esc(tr('sk_copy_name'))}" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-sk-copy="${esc(k.name)}">${esc(tr('sk_copy_btn'))}</button></span><span class="help">${esc(tr('sk_copy_help', { dir: sp.own || '' }))}</span></span></div>` : '';
-  const list = files ? [['SKILL.md', files.system], ...Object.entries(files.prompts).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
+  const list = files ? [['SKILL.md', files.system], ...(files.prompt != null ? [['prompt.md', files.prompt]] : []), ...Object.entries(files.prompts || {}).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
+  const shape = k && k.layer !== 'legacy' ? `<dt>${esc(tr('sk_layer'))}</dt><dd>${esc(tr(`layer1_${k.layer}`))}</dd><dt>${esc(tr('sk_io'))}</dt><dd class="mono">${esc(`${k.input} → ${k.output}`)}</dd>${k.uses.length ? `<dt>${esc(tr('sk_uses'))}</dt><dd class="mono">${esc(k.uses.join(', '))}</dd>` : ''}` : '';
   const detail = k ? `<h4>${esc(k.title)}</h4>
-    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
+    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${shape}${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
+    ${k.layer === 'legacy' ? `<p class="help">${esc(tr('sk_legacy_help'))}</p>` : ''}
     ${problem}${copy}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
   return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${where}${done}${rows}${detail}${pluginPart()}${installPart()}`;
 }
@@ -656,7 +708,9 @@ async function saveSettings() {
   sd.error = '';
   sd.note = '';
   const r = await api('/api/settings', { method: 'PUT', body: { settings: sd.settings } });
-  if (!r.ok) {
+  if (!r.ok && r.data?.error === 'method_skill' && r.data.step) {
+    sd.error = tr('err_s_method_step', { method: sd.settings.methods[r.data.at]?.name || '', step: tr(`step_${r.data.step}`), why: problemText(r.data.problem) });
+  } else if (!r.ok) {
     sd.error = tr(`err_s_${r.data.error}`) === `err_s_${r.data.error}` ? tr('failed') : tr(`err_s_${r.data.error}`);
   } else {
     sd.settings = r.data.settings;
@@ -677,6 +731,10 @@ function settingsInput(el, redraw) {
     else m[f] = val;
     if (f === 'connection') { m.model = ''; m.effort = ''; }
     if (f === 'model') { const info = sd.models[m.connection]?.find((x) => x.id === val); if (info?.context) m.contextTokens = info.context; }
+  } else if (el.dataset.ms || el.dataset.mstyle !== undefined) {
+    const m = st.methods.find((x) => x.id === sd.sel.method);
+    if (el.dataset.ms) m.steps = { ...m.steps, [el.dataset.ms]: val };
+    else if (val) m.steps = stepsFor(val);
   } else if (el.dataset.c) {
     const c = st.connections.find((x) => x.id === sd.sel.connection);
     c[el.dataset.c] = val;
@@ -695,7 +753,7 @@ function settingsAction(act) {
   const st = sd.settings;
   switch (act) {
     case 'addMethod': {
-      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: '', skill: (sd.skills.find((k) => k.name === 'docket-notebooks-study-notes') || sd.skills[0])?.name || '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
+      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: '', steps: stepsFor(DEFAULT_STYLE), language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
       st.methods.push(m);
       sd.sel.method = m.id;
       break;

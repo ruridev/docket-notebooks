@@ -5,8 +5,10 @@
 //                ~/.local/share/opencode/runs/docket-notebooks) or { id, kind: 'claude', name, bin } (Claude Code);
 //                the command, found on PATH when left out. A connection of the old 'local' kind (a model server
 //                called directly) is kept as it was until it is switched; it can't be called.
-//   methods      summary methods: { id, name, description, connection, model, effort, skill, language,
-//                contextTokens, maxOutputTokens, timeoutSec }
+//   methods      summary methods: { id, name, description, connection, model, effort, steps, language,
+//                contextTokens, maxOutputTokens, timeoutSec }; steps: the step skill of each step of the flow,
+//                { part, piece, join, book } (layers.js). A method saved before the layers named one skill
+//                (skill); it is read as its step skills (layers.js stepsOf) and saved with them next time.
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
 //   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
 //                connection '' for none (headings only)
@@ -25,6 +27,7 @@ import { hermesRunsDir, hermesDefaults } from './providers/hermes.js';
 import { opencodeRunsDir } from './providers/opencode.js';
 import { isServerUrl } from './providers/agent-run.js';
 import { agentHomes, ROOT } from './paths.js';
+import { SLOT_NAMES, migrateMethod } from './layers.js';
 
 export const DEFAULTS = {
   connections: [],
@@ -46,10 +49,11 @@ const int = (v, min, max, dflt) => { const n = Number(v); return Number.isIntege
 const num = (v, min, max, dflt) => { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : dflt; };
 
 /**
- * Checks what the page sent: { settings } or { error, at }. localIds: the saved connections of the old
- * 'local' kind, the only ones that may keep it.
+ * Checks what the page sent: { settings } or { error, at, step?, problem? }. localIds: the saved connections
+ * of the old 'local' kind, the only ones that may keep it. stepProblem(step, name, methodId): why a skill
+ * can't be a method's skill for a step, or null (the server's checks the layer, input and output).
  */
-export function checkSettings(input, { skillNames = [], localIds = [] } = {}) {
+export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' }), localIds = [] } = {}) {
   const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, skillsFrom: PLACES.includes(input?.skillsFrom) ? input.skillsFrom : 'app', tocReader: { connection: '', model: '' } };
   const conns = Array.isArray(input?.connections) ? input.connections.slice(0, 20) : [];
   for (const [i, c] of conns.entries()) {
@@ -78,7 +82,13 @@ export function checkSettings(input, { skillNames = [], localIds = [] } = {}) {
     const name = str(m?.name, 80);
     if (!name) return { error: 'method_name', at: i };
     if (!ids.has(m?.connection)) return { error: 'method_connection', at: i };
-    if (!skillNames.includes(m?.skill)) return { error: 'method_skill', at: i };
+    const steps = {};
+    for (const step of SLOT_NAMES) {
+      const name = typeof m?.steps?.[step] === 'string' ? m.steps[step] : '';
+      const problem = stepProblem(step, name, m?.id);
+      if (problem) return { error: 'method_skill', at: i, step, problem };
+      steps[step] = name;
+    }
     const kind = out.connections.find((c) => c.id === m.connection).kind;
     // Hermes falls back on the model in its own settings; OpenCode has none to fall back on.
     if (kind === 'opencode' && !str(m.model, 200)) return { error: 'method_model', at: i };
@@ -89,7 +99,7 @@ export function checkSettings(input, { skillNames = [], localIds = [] } = {}) {
       connection: m.connection,
       model: str(m.model, 200),
       effort: EFFORTS[kind].includes(m.effort) ? m.effort : EFFORTS[kind][0],
-      skill: m.skill,
+      steps,
       language: LANGUAGES.includes(m.language) ? m.language : 'auto',
       contextTokens: int(m.contextTokens, 2048, 2_000_000, 32768),
       maxOutputTokens: int(m.maxOutputTokens, 256, 200_000, 8192),
@@ -118,6 +128,8 @@ export class Settings {
     this.value = saved ? { ...structuredClone(DEFAULTS), ...saved, memory: { ...DEFAULTS.memory, ...saved.memory } } : structuredClone(DEFAULTS);
     // Register texts were once changed on the settings page; they are now edited in each skill's register.json.
     delete this.value.registers;
+    // Methods saved before the layers name one skill: read as step skills, saved with them next time.
+    this.value.methods = this.value.methods.map(migrateMethod);
   }
 
   get() { return this.value; }
@@ -134,6 +146,20 @@ export class Settings {
 export function shownPath(p, home = os.homedir()) {
   const rel = path.relative(home, p);
   return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel}` : p).split(path.sep).join('/');
+}
+
+/**
+ * checkSettings' stepProblem: why a skill can't be a method's skill for a step. It is not there, does not fit
+ * (layers.js), or uses a skill that is missing or of the wrong layer. A skill from before the layers stays only
+ * where the saved method (saved(): the methods as saved) had it; a new pick needs a step skill.
+ */
+export function stepProblemFor(skills, saved) {
+  return (step, name, methodId) => {
+    const r = skills.compose(name, step);
+    if (r.problem) { const { skill, ...problem } = r.problem; return problem; }
+    const was = saved().find((m) => m.id === methodId);
+    return r.recipe.layer === 'legacy' && was?.steps?.[step] !== name ? { code: 'legacy' } : null;
+  };
 }
 
 /** Where skills are read from, whether each agent is here, and the folder a copy to customise goes to. */
@@ -180,7 +206,10 @@ function recordPlaces() {
  */
 export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) {
   const setPlace = (place) => settings.save({ ...settings.get(), skillsFrom: place });
-  const skillList = () => skills.list().map(({ name, title, description }) => ({ name, title, description }));
+  // Each skill with its layer, input, output and the skills it uses, so the page offers each step only the step
+  // skills that fit it.
+  const skillList = () => skills.list().map(({ name, title, description, layer, input, output, uses }) => ({ name, title, description, layer, input, output, uses }));
+  const stepProblem = stepProblemFor(skills, () => settings.get().methods);
   return async (req, pathname, body) => {
     if (pathname === '/api/settings' && req.method === 'GET') {
       return { status: 200, body: {
@@ -226,7 +255,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
     }
     if (pathname === '/api/settings' && req.method === 'PUT') {
       const localIds = settings.get().connections.filter((c) => c.kind === 'local').map((c) => c.id);
-      const r = checkSettings((await body())?.settings, { skillNames: skills.list().map((s) => s.name), localIds });
+      const r = checkSettings((await body())?.settings, { stepProblem, localIds });
       if (r.error) return { status: 400, body: r };
       settings.save(r.settings);
       return { status: 200, body: { settings: r.settings } };
@@ -237,7 +266,8 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       const skill = skills.get(k[1]);
       if (!skill) return { status: 404, body: { error: 'not_found' } };
       return { status: 200, body: { skill: {
-        name: skill.name, title: skill.title, output: skill.output, system: skill.system, prompts: skill.prompts, register: skill.register,
+        name: skill.name, title: skill.title, layer: skill.layer, input: skill.input, output: skill.output, uses: skill.uses,
+        system: skill.system, prompt: skill.prompt ?? null, prompts: skill.prompts ?? null, register: skill.register,
         // The folder only when it is outside the app; why the environment's copy was passed over, when it was.
         dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null,
       } } };

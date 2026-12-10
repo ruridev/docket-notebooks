@@ -1,5 +1,5 @@
 // Hermes Agent on this PC (hermes chat), one way to reach a local model. Each call runs one quiet, one-shot
-// turn in a fresh run folder (agent-run.js): a new Hermes home with only the skill it needs, read-only, and
+// turn in a fresh run folder (agent-run.js): a new Hermes home with only the skills it needs, read-only, and
 // none of the user's Hermes settings, so the app tells it the model server and the model: the connection's and
 // the method's, or where those are left empty, the defaults in the user's Hermes config.yaml (hermesDefaults:
 // only model.base_url and model.default are read, nothing is written; .env and auth.json are never opened). Hermes needs its
@@ -7,8 +7,8 @@
 //   - Every call keeps a record: one JSONL file per run in the records folder (by default
 //     <Hermes home>/runs/docket-notebooks), the docket apps' common first line (with the prompt) and then Hermes' own events
 //     (--format stream-json), written as they come. The app never removes them.
-//   - A summary calls its skill as a slash command (/name, then the level's prompt), so Hermes follows the
-//     skill and the record shows which one it was.
+//   - A summary calls its step skill as a slash command (/name, then the request: the instructions of the
+//     skills the step uses and the step's prompt), so Hermes follows the skill and the record shows which one it was.
 //   - Hermes can't hold the answer to a schema, so the schema is asked for in the prompt and the JSON
 //     object is taken out of the final answer; the app checks its shape as it does for every provider.
 //   - Errors: the CLI is missing, no model server is set, or the record can't be written -> infra (wait);
@@ -97,7 +97,7 @@ export function createHermes(connection, { model: methodModel = '', effort = '' 
     return listModels(baseUrl);
   }
 
-  /** skill: { name, dir } of the skill that writes a summary, or null. */
+  /** skill: { name, dir, uses } of the step skill that writes a summary, or null. */
   async function call({ system, user, schema, skill = null, timeoutMs, signal }) {
     await check();
     if (!model) throw new ProviderError('infra', 'no_model', 'no model is set for this summary method');
@@ -115,7 +115,7 @@ export function createHermes(connection, { model: methodModel = '', effort = '' 
     const { cmd, args: argv } = fenced(cmd0, args0, run, baseUrl);
     const env = { ...process.env, HERMES_HOME: run.home, ...(process.platform !== 'win32' && { HOME: run.home }) };
     const { code, out, err } = await runRecorded({ cmd, args: argv, env, cwd: run.work, stdin: query, dir: runsDir,
-      header: runHeader({ agent: 'hermes', skill: skill?.name, model, prompt: query }), timeoutMs, signal, onEnd: run.remove });
+      header: runHeader({ agent: 'hermes', skill, model, prompt: query }), timeoutMs, signal, onEnd: run.remove });
     const result = resultIn(out);
     const text = result?.text ?? '';
     if (code !== 0 || !result || result.exit_code) {
