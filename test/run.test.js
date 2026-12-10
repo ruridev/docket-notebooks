@@ -29,5 +29,7 @@ test('a started book runs to done with every part done; pausing before the start
   assert.deepEqual(book.nodes, { n1: 'done', n2: 'done', book: 'done' });
   assert.equal((await s.call('/api/books')).data.books[0].state, 'done');
   assert.equal((await s.call(`/api/books/${id}/nodes/n1/retry`, { method: 'POST' })).status, 409);
+  assert.equal(book.failedUnits, 0);
+  assert.equal((await s.call(`/api/books/${id}/retry-failed`, { method: 'POST' })).status, 409);
 });
 

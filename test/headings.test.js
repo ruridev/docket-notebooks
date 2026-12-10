@@ -110,11 +110,11 @@ test('the contents are made again from the saved text with the current reader, a
   books.readToc = makeTocReader(() => ({ connection: { kind: 'test' }, model: 'm' }), () => ({
     async check() {}, async call() { return { json: { entries: [{ title: 'Chapter One', level: 1 }, { title: 'Chapter Two', level: 1 }] } }; },
   }));
-  await books.rebuildContents(p.id);
+  assert.equal((await books.rebuildContents(p.id)).same, false);
   assert.equal(books.view(p.id).toc.source, 'contents');
   // Bookmarks stay bookmarks, even with the file gone.
   const { book: m } = await books.add(marked);
   fs.rmSync(marked);
-  await books.rebuildContents(m.id);
+  assert.equal((await books.rebuildContents(m.id)).same, true);
   assert.deepEqual(books.view(m.id).toc.nodes.map((n) => n.title), ['Alpha', 'Beta']);
 });

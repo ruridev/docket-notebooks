@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { startServer, tmpDir } from './helpers.js';
 import { makePdf, words } from './pdf.js';
+import * as jail from '../server/jail.js';
 
 let s;
 before(async () => { s = await startServer(); });
@@ -35,6 +36,13 @@ test('signed in, the page is the app and static files stay inside web/', async (
   assert.match(page, /id="main"/);
   assert.equal((await fetch(s.base + '/..%2Fpackage.json')).status, 404);
   assert.equal((await s.call('/api/unknown')).status, 404);
+});
+
+test('signed in, the page learns whether agents run in an OS sandbox on this PC', async () => {
+  const r = await s.call('/api/run');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { sandbox: process.platform !== 'win32' && jail.available() });
+  assert.equal((await fetch(s.base + '/api/run', { headers: { 'X-Docket-Notebooks': '1' } })).status, 401);
 });
 
 test('a book is added by its path, listed, and opened with its contents but not its path', async () => {

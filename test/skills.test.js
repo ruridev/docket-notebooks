@@ -175,6 +175,18 @@ test('a copy the app installed that nobody has edited does not stand in for the 
   assert.deepEqual([skills.get(STUDY).from, /My rule\.$/.test(skills.get(STUDY).system)], ['hermes', true]);
 });
 
+test('with OpenCode picked, its skills folder is read first: an edited copy of the app’s skill and a skill of your own', () => {
+  const opencode = tmp('opencode');
+  const installedFile = path.join(tmp('data'), 'installed.json');
+  const skills = new Skills({ appDir: APP, places: { opencode }, where: () => 'opencode', installedFile });
+  skills.install('opencode');
+  assert.equal(skills.get(STUDY).from, 'app');
+  fs.appendFileSync(path.join(opencode, 'skills', STUDY, 'SKILL.md'), '\nMy rule.');
+  assert.deepEqual([skills.get(STUDY).from, /My rule\.$/.test(skills.get(STUDY).system)], ['opencode', true]);
+  writeSkill(path.join(opencode, 'skills', 'my-notes'), 'my-notes');
+  assert.equal(skills.list().find((s) => s.name === 'my-notes')?.from, 'opencode');
+});
+
 test('copy to customise writes a skill under a new name into the user’s own folder, and takes no name already there', () => {
   const claude = tmp('claude');
   const data = tmp('data');

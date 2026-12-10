@@ -233,6 +233,8 @@ export class Runs {
       titles: plan ? this.titles(book, plan) : {},
       blockedBy: plan ? this.blockedBy(plan) : {},
       wait: this.processor.waits.get(book.id) || null,
+      // How many failed units "try all failed parts again" would put back; 0 hides it.
+      failedUnits: plan ? plan.units.filter((u) => u.status === 'failed').length : 0,
       // How many units "write the old parts again" would run; 0 hides it.
       oldUnits: plan && book.method ? this.oldUnits(book, plan).length : 0,
     };
@@ -282,14 +284,23 @@ export class Runs {
 
   /** Puts a part's failed units back in line, with their tries reset. */
   retry(id, node) {
+    return this.requeueFailed(id, (u) => (node === 'book' ? u.node === null : u.node === node));
+  }
+
+  /** Puts every failed unit of a book back in line at once; count says how many. */
+  retryFailed(id) {
+    return this.requeueFailed(id, () => true);
+  }
+
+  requeueFailed(id, pick) {
     const plan = this.work.plan(id);
     if (!plan) return { status: 404, body: { error: 'not_found' } };
-    const units = plan.units.filter((u) => u.status === 'failed' && (node === 'book' ? u.node === null : u.node === node));
+    const units = plan.units.filter((u) => u.status === 'failed' && pick(u));
     if (!units.length) return { status: 409, body: { error: 'nothing' } };
     for (const u of units) { u.status = 'pending'; u.tries = 0; delete u.fail; delete u.retryAt; }
     this.work.savePlan(id);
     this.processor.wake();
-    return { status: 200, body: { ok: true } };
+    return { status: 200, body: { ok: true, count: units.length } };
   }
 
   /**
@@ -364,7 +375,7 @@ export class Runs {
     }
     const r = await this.books.rebuildContents(id);
     if (r.error) return { status: 404, body: r };
-    return { status: 200, body: { ok: true } };
+    return { status: 200, body: { ok: true, same: r.same } };
   }
 
   async route(req, pathname, body) {
@@ -372,6 +383,8 @@ export class Runs {
     if (t && req.method === 'POST') return this.remakeContents(t[1]);
     const c = pathname.match(/^\/api\/books\/([^/]+)\/cancel$/);
     if (c && req.method === 'POST') return this.cancel(c[1]);
+    const f = pathname.match(/^\/api\/books\/([^/]+)\/retry-failed$/);
+    if (f && req.method === 'POST') return this.retryFailed(f[1]);
     const o = pathname.match(/^\/api\/books\/([^/]+)\/resummarize-old$/);
     if (o && req.method === 'POST') return this.resummarizeOld(o[1]);
     if (pathname === '/api/methods' && req.method === 'GET') {

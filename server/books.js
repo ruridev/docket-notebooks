@@ -126,7 +126,7 @@ export class Books {
   /**
    * Makes a book's contents again from its saved text, with the current rules and the model chosen for
    * contents reading. The file's own outline comes from text/marks.json, or, for books added before it
-   * was kept, from the file when it is still there unchanged.
+   * was kept, from the file when it is still there unchanged. same: whether they came out as before.
    */
   async rebuildContents(id) {
     const b = this.get(id);
@@ -142,8 +142,9 @@ export class Books {
       writeJson(this.file(id, 'text', 'marks.json'), marks);
     }
     const toc = await this.contents(marks, readJson(this.file(id, 'text', 'pages.json'), []));
+    const same = JSON.stringify(toc) === JSON.stringify(b.toc);
     this.update(id, (x) => { x.toc = toc; });
-    return { toc };
+    return { toc, same };
   }
 
   /** The book for its page: everything but the file path and the text. */

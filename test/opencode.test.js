@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createOpencode, opencodeRunsDir, readEvents } from '../server/providers/opencode.js';
+import { SYSTEM_PROMPT, createOpencode, opencodeRunsDir, readEvents } from '../server/providers/opencode.js';
 import { desktopBins, findBin } from '../server/providers/opencode-cli.js';
 import { command } from '../server/providers/agent-run.js';
 import { ROOT } from './helpers.js';
@@ -68,7 +68,27 @@ test('a skill runs as --command from a read-only copy in a fresh home, with a ti
   assert.deepEqual([config.model, config.provider.docket.options.baseURL, config.provider.docket.models['local-model'].limit], ['docket/local-model', server.url, { context: 16384, output: 500 }]);
   assert.deepEqual([config.autoupdate, config.share], [false, 'disabled']);
   assert.ok(Object.values(config.tools).every((on) => on === false) && config.tools.bash === false && config.tools.edit === false);
+  // The answer's schema goes to the model server too, for it to hold the answer to.
+  assert.deepEqual(config.provider.docket.models['local-model'].options.response_format, { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: SCHEMA } });
+  // The app's system prompt, not OpenCode's coding-agent one, which has a model plan and call tools instead of answering.
+  assert.equal(config.agent.build.prompt, SYSTEM_PROMPT);
+  assert.match(SYSTEM_PROMPT, /no tools/);
   assert.ok(!fs.existsSync(env.HOME) && !fs.existsSync(env.OPENCODE_DB) && !fs.existsSync(seen.cwd));
+});
+
+test('a model server that refuses the schema gets the call again without it, and is not sent one again', async () => {
+  const log = logFile();
+  const method = { model: 'no-schema-model', contextTokens: 16384 };
+  const sent = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => Boolean(JSON.parse(JSON.parse(l).env.OPENCODE_CONFIG_CONTENT).provider.docket.models[method.model].options));
+  const r = await withEnv({ FAKE_OPENCODE_LOG: log, FAKE_OPENCODE: 'no_schema' }, () => createOpencode(conn(), method).call(callArgs));
+  assert.deepEqual(r.json.lead, ['From opencode.']);
+  assert.deepEqual(sent(), [true, false]);
+  await withEnv({ FAKE_OPENCODE_LOG: log, FAKE_OPENCODE: 'no_schema' }, () => createOpencode(conn(), method).call(callArgs));
+  assert.deepEqual(sent(), [true, false, false]);
+  // Any other failure is not taken for a refusal: no second run.
+  const other = logFile();
+  await assert.rejects(withEnv({ FAKE_OPENCODE_LOG: other, FAKE_OPENCODE: 'fail' }, () => createOpencode(conn(), { model: 'failing-model' }).call(callArgs)), { code: 'server_error' });
+  assert.equal(fs.readFileSync(other, 'utf8').trim().split('\n').length, 1);
 });
 
 test('a call without a skill sends its instructions in the message', async () => {

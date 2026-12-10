@@ -118,6 +118,10 @@ test('the JSON is found in the final answer or a code block in it; no JSON or a 
   await assert.rejects(withEnv({ FAKE_HERMES: 'slow' }, () => hermes.call({ ...callArgs, timeoutMs: 300 })), { kind: 'transient', code: 'timeout' });
   assert.deepEqual(jsonIn('{"a":1}\n\nsession_id: x'), { a: 1 });
   assert.equal(jsonIn('[1, 2]'), null);
+  // Thinking written before the answer: only what follows the last </think> is read, even with a draft in it.
+  assert.deepEqual(jsonIn('Let me draft: {"lead": ["half\n</think>\n\n{"a":2}'), { a: 2 });
+  assert.deepEqual(jsonIn('<think>{"a":1}</think>\n```json\n{"a":3}\n```'), { a: 3 });
+  assert.equal(jsonIn('<think>{"a":1}</think>\nI will write it now.'), null);
 });
 
 test('a missing CLI, model server or model is a wait, not a failure; the models are the server’s', async () => {

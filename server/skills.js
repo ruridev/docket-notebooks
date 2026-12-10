@@ -18,7 +18,7 @@
 // and the app knows it as docket-notebooks-key-points, the name its copies get in other agents. The app's
 // skills name the skills they use the same way, without the prefix; copies outside the plugin get the prefix.
 //
-// A skill is looked up in the agent environment chosen in the settings (Claude Code or Hermes Agent),
+// A skill is looked up in the agent environment chosen in the settings (Claude Code, OpenCode or Hermes Agent),
 // then in data/skills, then in the app's skills/. A copy in the environment that can't be used is
 // passed over with the reason kept, so the settings page can say why; so is a copy the app installed
 // there earlier that nobody has edited since, so it never stands in for a newer skill of the app's.
@@ -39,7 +39,7 @@ import { INPUTS, LAYERS, SLOTS, slotProblem } from './layers.js';
 import { readJson, writeJson } from './store.js';
 
 export const LEVELS = ['section', 'chunk', 'combine', 'book'];
-export const PLACES = ['app', 'claude', 'hermes'];
+export const PLACES = ['app', 'claude', 'opencode', 'hermes'];
 // Agents the app's skills can be installed into, for the user's own use there.
 export const TARGETS = ['opencode', 'hermes'];
 /** The prefix of the app's skills' names outside the plugin. */
@@ -279,7 +279,7 @@ export class Skills {
     const place = this.where();
     const root = place !== 'app' && this.root(place);
     if (root) {
-      const dirs = place === 'claude' ? subdirs(root).map((n) => path.join(root, n))
+      const dirs = place !== 'hermes' ? subdirs(root).map((n) => path.join(root, n))
         : [...subdirs(root).map((n) => path.join(root, n)), ...subdirs(root).flatMap((c) => subdirs(path.join(root, c)).map((n) => path.join(root, c, n)))];
       // Only folders written as summary skills (a layer, or before the layers an output shape, in the metadata); others are for other work.
       for (const d of dirs) {

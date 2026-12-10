@@ -3,9 +3,12 @@
 //     with a copy of the skill it needs in the agent's skills folder there, made read-only. The user's own
 //     skills and agent settings are never handed to the agent, so nothing it does changes them; the folder
 //     is removed when the call ends. With no settings of its own, the agent is told the model server.
-//   - On macOS and Linux the agent runs in jail.js's sandbox: it writes only its run folder, can't write the
-//     skill, can't read the user's keys or the app's data, and reaches only the model server's port on loopback.
-//     On Windows (no such sandbox) the run folder alone keeps the user's skills as they are.
+//   - Where this PC has an OS sandbox (macOS, Linux with a working bubblewrap) the agent always runs in jail.js's:
+//     it writes only its run folder, can't write the skill, can't read the user's keys or the app's data, and
+//     reaches only the model server: its port on loopback, or a server elsewhere through a proxy of the run's own
+//     that connects to that host and port alone (hostproxy.js). Where it has none (Windows, Linux where bubblewrap
+//     can't start) the agent runs without one, as the user: the run folder alone keeps the user's skills as they
+//     are, and the page says so ("No sandbox"). There is no mode to choose.
 //   - Every call keeps a record: one JSONL file per run in the agent's records folder, written as it goes. The
 //     first line is the one every docket app writes (runHeader), so a reader needs to know only the agent; the
 //     lines after it are the agent's own events, as it printed them. The app never removes them.
@@ -18,6 +21,7 @@ import { ProviderError } from './error.js';
 import { filesAs } from '../skills.js';
 import { agentHomes, DATA_DIR } from '../paths.js';
 import * as jail from '../jail.js';
+import { startHostProxy } from '../hostproxy.js';
 
 /**
  * How to start an agent's command, as [cmd, args]: a .js file with node (the tests' stand-in, and it works the same
@@ -77,6 +81,15 @@ export const runHeader = ({ agent, skill, model, prompt, meta, now = new Date() 
 /** A new record's file name: when it started, then a few random characters. */
 export const recordName = (now = new Date()) => `${now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${crypto.randomBytes(3).toString('hex')}.jsonl`;
 
+/** The model server's { host, port } (host lower-cased, without brackets), or null for an address that isn't one. */
+export function serverOf(baseUrl) {
+  try {
+    const u = new URL(baseUrl);
+    if (!['http:', 'https:'].includes(u.protocol)) return null;
+    return { host: u.hostname.replace(/^\[|\]$/g, '').toLowerCase(), port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80) };
+  } catch { return null; }
+}
+
 /** The model server's port when it is on this PC's loopback (what the sandbox may reach), else null. */
 export function loopbackPort(baseUrl) {
   try {
@@ -123,14 +136,16 @@ export function makeRun(kind, skill, skillsPath) {
     dirs.push(dir);
   }
   skillDir = dirs[0] || null;
+  const closers = [];
   // Never throws: a folder something still holds is tried again a little later, and else left in the temp folder.
   const remove = () => {
+    for (const close of closers.splice(0)) Promise.resolve().then(close).catch(() => {});
     stopGateway(home);
     if (process.platform !== 'win32') for (const d of dirs) { try { fs.chmodSync(d, 0o755); } catch { /* gone */ } }
     const rm = () => { try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); return true; } catch { return false; } };
     if (!rm()) setTimeout(rm, 10_000).unref();
   };
-  return { root, home, work, skillDir, skillDirs: dirs, remove };
+  return { root, home, work, skillDir, skillDirs: dirs, remove, onRemove: (close) => closers.push(close) };
 }
 
 /**
@@ -158,15 +173,32 @@ function unreadable() {
   ];
 }
 
+/** Whether this PC has the OS sandbox agents run in (sandbox-exec on macOS, a working bubblewrap on Linux). */
+export const sandboxHere = () => jail.available();
+
+const LOOPBACK = '127.0.0.1,localhost,::1';
+
 /**
- * [cmd, args] for the agent: inside the sandbox where there is one and the model server is on loopback,
- * else as it is. jailed tells which.
+ * How to start the agent: { cmd, args, env, jailed }; env is what to add to the agent's environment. Where this PC
+ * has the sandbox the agent always runs in it: a model server on loopback is reached at its port, one elsewhere only
+ * through a proxy of the run's own that connects to that host and port alone, closed when the run is removed. With
+ * no sandbox it runs as it is.
  */
-export function fenced(cmd, args, run, baseUrl) {
+export async function fenced(cmd, args, run, baseUrl, { sandbox = sandboxHere() } = {}) {
+  if (!sandbox) return { cmd, args, env: {}, jailed: false };
   const port = loopbackPort(baseUrl);
-  if (process.platform === 'win32' || port === null || !jail.available()) return { cmd, args, jailed: false };
-  const [c, a] = jail.wrap(cmd, args, { allowWrite: [run.root, os.tmpdir()], denyWrite: run.skillDirs || (run.skillDir ? [run.skillDir] : []), denyRead: unreadable(), ports: [port] });
-  return { cmd: c, args: a, jailed: true };
+  const server = port === null ? serverOf(baseUrl) : null;
+  let env = {};
+  let ports = port === null ? [] : [port];
+  if (server) {
+    const proxy = await startHostProxy([server]);
+    run.onRemove(proxy.close);
+    const url = `http://127.0.0.1:${proxy.port}`;
+    env = { HTTPS_PROXY: url, HTTP_PROXY: url, https_proxy: url, http_proxy: url, NO_PROXY: LOOPBACK, no_proxy: LOOPBACK, ALL_PROXY: '', all_proxy: '' };
+    ports = [proxy.port];
+  }
+  const [c, a] = jail.wrap(cmd, args, { allowWrite: [run.root, os.tmpdir()], denyWrite: run.skillDirs || (run.skillDir ? [run.skillDir] : []), denyRead: unreadable(), ports });
+  return { cmd: c, args: a, env, jailed: true };
 }
 
 /**
@@ -220,9 +252,15 @@ export function runRecorded({ cmd, args, env, cwd, stdin, dir, header, timeoutMs
   });
 }
 
-/** The first JSON object in a text: the whole text, a fenced block, or the span from the first { to the last }. */
+/**
+ * The first JSON object in a text: the whole text, a fenced block, or the span from the first { to the last }.
+ * A model whose server doesn't keep its thinking apart writes it before the answer, up to </think>: only what
+ * follows the last one is read, as a draft of the answer in the thinking would spoil the span.
+ */
 export function jsonIn(text) {
-  const t = String(text || '');
+  const all = String(text || '');
+  const end = all.lastIndexOf('</think>');
+  const t = end < 0 ? all : all.slice(end + '</think>'.length);
   const tries = [t, /```(?:json)?\s*([\s\S]*?)```/.exec(t)?.[1], t.includes('{') ? t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1) : null];
   for (const s of tries) {
     if (!s) continue;

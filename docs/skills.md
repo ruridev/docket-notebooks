@@ -53,21 +53,22 @@ A method takes for each step only a step skill with that step's input and an out
 
 ## Where skills are read from
 
-Skills are [Agent Skills](https://agentskills.io) folders, so your own can live with the rest of your skills in Claude Code or Hermes Agent and be improved there. In **Settings › Skills**, pick where your own skills are read from, and where **Copy to customise** puts a copy:
+Skills are [Agent Skills](https://agentskills.io) folders, so your own can live with the rest of your skills in Claude Code, OpenCode or Hermes Agent and be improved there. In **Settings › Skills**, pick where your own skills are read from, and where **Copy to customise** puts a copy:
 
 - **The app**: the skills in `skills/`, and your own in `data/skills/`.
 - **Claude Code**: `~/.claude/skills/<name>/` (under `CLAUDE_CONFIG_DIR` when it is set).
+- **OpenCode**: `~/.config/opencode/skills/<name>/` (under `XDG_CONFIG_HOME` when it is set). Pick it to summarize with the app's skills as you changed them after installing them there ([below](#using-the-apps-skills-in-opencode-and-hermes)).
 - **Hermes Agent**: `<Hermes home>/skills/`, in any category folder. The Hermes home is `HERMES_HOME`, or `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on macOS and Linux.
 
 `DOCKET_NOTEBOOKS_CLAUDE_DIR`, `DOCKET_NOTEBOOKS_HERMES_HOME`, `DOCKET_NOTEBOOKS_OPENCODE_CONFIG` (for `~/.config/opencode`) and `DOCKET_NOTEBOOKS_OPENCODE_DATA` (for `~/.local/share/opencode`) point the app at other folders.
 
-When Claude Code or Hermes is picked, a skill is read from there first, then from `data/skills/`, then from the app. A skill the environment doesn't have is the app's, and so is a copy of an app skill the app installed there earlier and nobody has edited since. A copy there that can't be used (a file it needs is missing, the name in `SKILL.md` is not the folder's, its layer, input or output is unknown, a function names skills to use or a module none, Hermes has two skills by that name or has archived it) is passed over for the app's skill, and the skill's page in the settings says why.
+When Claude Code, OpenCode or Hermes is picked, a skill is read from there first, then from `data/skills/`, then from the app. A skill the environment doesn't have is the app's, and so is a copy of an app skill the app installed there earlier and nobody has edited since. A copy there that can't be used (a file it needs is missing, the name in `SKILL.md` is not the folder's, its layer, input or output is unknown, a function names skills to use or a module none, Hermes has two skills by that name or has archived it) is passed over for the app's skill, and the skill's page in the settings says why.
 
 Summaries through OpenCode or Hermes don't read these folders as the agent would: the app gives the agent a read-only copy of the step skill and the skills it uses for each run ([setup](setup.md#calls-through-opencode-and-hermes-agent)).
 
 ## Using the app's skills in OpenCode and Hermes
 
-To use the app's skills in your own OpenCode or Hermes, press **Install in OpenCode** or **Install in Hermes Agent** in **Settings › Skills**. They are copied as `docket-notebooks-<name>` (OpenCode and Hermes have no plugin names, and Hermes refuses two skills of one name) into `~/.config/opencode/skills/`, or a `docket-notebooks` category in Hermes' skills folder. Nothing is written there until you press the button, and the agents' settings files (`opencode.json`, Hermes' `config.yaml`) are never changed.
+To use the app's skills in your own OpenCode or Hermes, press **Install in OpenCode** or **Install in Hermes Agent** in **Settings › Skills**. They are copied as `docket-notebooks-<name>` (OpenCode and Hermes have no plugin names, and Hermes refuses two skills of one name) into `~/.config/opencode/skills/`, or a `docket-notebooks` category in Hermes' skills folder. Nothing is written there until you press the button, and the agents' settings files (`opencode.json`, Hermes' `config.yaml`) are never changed. Without opening the app, `npm run install-opencode-skills` does the same for OpenCode.
 
 The page shows where each skill stands. When the app comes with a new version and the copy there is as the app put it, the button installs the new version. A copy you changed, or a skill of that name the app didn't put there, is never written over; **Install under a new name** puts the app's version next to it as `docket-notebooks-<name>-2`.
 

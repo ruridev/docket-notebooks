@@ -38,7 +38,7 @@ The list shows each book's progress and where it stands: queued, running, waitin
 
 - **Pause** lets the running call finish and starts no more; **Resume** goes on.
 - **Cancel** stops for good: the running call is stopped, parts that have notes keep them, and parts not written yet are left out.
-- **Try again** on a failed part puts it back in line.
+- **Try again** on a failed part puts it back in line. **Try all failed parts again**, at the top while any part has failed, does that for every failed part at once.
 
 A part above a failed one cannot be finished, and waits. Opening it lists the failed parts it waits for; choose one to open it and try it again.
 
@@ -55,7 +55,7 @@ When a step skill changes in what a part was written with (the skills it uses, i
 
 - **Summary methods**: name, use, connection, model, reasoning (none to high for Hermes Agent; low to max for Claude Code), the step skill of each step (or a style for all four), output language, and limits: context, longest answer and time per call.
 - **Connections**: Claude Code, OpenCode or Hermes Agent, each with its command; for OpenCode and Hermes the model server's address; and where its run records go (a folder you can change for OpenCode and Hermes). See [setup](setup.md#run-records).
-- **Skills**: the skills by layer (step, module, function), each with its input, output, the skills it uses, its files to read and **Copy to customise**; where your own skills are read from (the app, Claude Code or Hermes Agent); whether the docket-notebooks plugin is installed in Claude Code; and buttons that install the app's skills into OpenCode and Hermes. See [skills](skills.md).
+- **Skills**: the skills by layer (step, module, function), each with its input, output, the skills it uses, its files to read and **Copy to customise**; where your own skills are read from (the app, Claude Code, OpenCode or Hermes Agent); whether the docket-notebooks plugin is installed in Claude Code; and buttons that install the app's skills into OpenCode and Hermes. See [skills](skills.md).
 - **Contents reading**: the connection and model that read contents pages, or none.
 - **Memory**: the limits checked before each call to a model on this PC.
 - **Language**, **Theme**, **Account**: as in the other docket apps.

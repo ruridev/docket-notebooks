@@ -13,6 +13,7 @@ import { Processor } from './processor.js';
 import { Runs } from './runs.js';
 import { listMethods } from './methods.js';
 import { makeProvider } from './providers/index.js';
+import { sandboxHere } from './providers/agent-run.js';
 import { Settings, settingsRoutes } from './settings.js';
 import { memoryNow, memoryWait } from './memory.js';
 import { makeTocReader } from './tocreader.js';
@@ -121,6 +122,8 @@ async function handleApi(req, res, url) {
   const signIn = await auth.route(req, res, url.pathname, () => readBody(req));
   if (signIn) return send(res, signIn.status, signIn.body);
   if (!auth.apiUser(req)) return send(res, 401, { error: 'signin' });
+  // How agents run on this PC: in the OS sandbox, or without one (the page marks it)
+  if (url.pathname === '/api/run' && req.method === 'GET') return send(res, 200, { sandbox: sandboxHere() });
   const body = () => readBody(req);
   const r = await books.route(req, url.pathname, body) || await runs.route(req, url.pathname, body) || await settingsRoute(req, url.pathname, body);
   return r ? send(res, r.status, r.body) : send(res, 404, { error: 'not_found' });

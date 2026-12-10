@@ -46,6 +46,7 @@ let books = null; // [{ id, title, status }]
 let book = null; // the open book: { id, title, status, toc }
 let modal = null; // { type: 'add', busy, error }
 let methods = null; // [{ id, name, description }]
+let run = null; // { sandbox }: whether OpenCode and Hermes run in an OS sandbox on this PC
 const ui = { node: null, method: null, startError: '', loaded: null, summary: null };
 
 const route = () => {
@@ -56,10 +57,14 @@ const route = () => {
   return { view: 'books' };
 };
 
+// The header's middle: what is open, and where this PC has no OS sandbox, a mark that says so (as in docket-gits)
+const nosbChip = () => (run && !run.sandbox ? `<span class="nosb-chip" title="${esc(tr('nosb_chip_title'))}">${esc(tr('nosb_chip'))}</span>` : '');
+const setMid = (html = '') => { $('#hdrMid').innerHTML = html + nosbChip(); };
+
 // ---------- book list ----------
 const bar = (p, done) => `<span class="bar${done ? ' done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total ? Math.round((p.done / p.total) * 100) : 0}%"></i></span>`;
 function renderBooks() {
-  $('#hdrMid').innerHTML = '';
+  setMid();
   $('#hdrTools').innerHTML = `<button class="btn btn-primary" type="button" data-act="add">+ ${esc(tr('addBook'))}</button>`;
   const main = $('#main');
   if (!books) { main.innerHTML = ''; return; }
@@ -201,8 +206,8 @@ function startPane() {
 function renderBook() {
   const main = $('#main');
   $('#hdrTools').innerHTML = '';
-  if (!book) { $('#hdrMid').innerHTML = ''; main.innerHTML = ''; return; }
-  $('#hdrMid').innerHTML = `<span class="cur-name">${bookName(book)}</span>`;
+  if (!book) { setMid(); main.innerHTML = ''; return; }
+  setMid(`<span class="cur-name">${bookName(book)}</span>`);
   if (book.status === 'unreadable') {
     main.innerHTML = `<div class="page"><p class="empty">${esc(tr('unreadable'))}</p></div>`;
     return;
@@ -211,6 +216,7 @@ function renderBook() {
     $('#hdrTools').innerHTML = `${book.progress ? bar(book.progress, book.status === 'done') : ''}
       ${book.status === 'running' ? `<button class="btn" type="button" data-act="pause">${esc(tr('pause'))}</button>` : ''}
       ${book.status === 'paused' ? `<button class="btn" type="button" data-act="resume">${esc(tr('resume'))}</button>` : ''}
+      ${book.failedUnits ? `<button class="btn" type="button" data-act="retryFailed">${esc(tr('retryFailed'))}</button>` : ''}
       ${book.oldUnits ? `<button class="btn" type="button" data-act="resumOld">${esc(tr('resumOld'))}</button>` : ''}
       ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}`;
   }
@@ -247,6 +253,15 @@ async function bookAction(path, body) {
   ui.loaded = null;
   const r = await api(`/api/books/${encodeURIComponent(book.id)}/${path}`, { method: 'POST', body });
   if (!r.ok) toast(tr('failed'));
+  await loadBook(book.id);
+  renderBook();
+}
+
+// Every failed part back in line at once, saying how many units went back.
+async function retryFailed() {
+  ui.loaded = null;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/retry-failed`, { method: 'POST' });
+  toast(r.ok ? tr('retriedFailed', { n: r.data.count }) : tr('failed'));
   await loadBook(book.id);
   renderBook();
 }
@@ -296,7 +311,8 @@ function renderDialog() {
   if (modal.type === 'remake') {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('remake'))}" id="remakeForm">
       ${head(tr('remake'))}<div class="dlg-body">
-        <p class="help">${esc(tr(started() ? 'remakeHelpStarted' : 'remakeHelp'))}</p>
+        <p class="help">${esc(tr(['outline', 'markdown'].includes(book.toc.source) ? 'remakeHelpMarks' : 'remakeHelp'))}</p>
+        ${started() ? `<p class="help">${esc(tr('remakeHelpStarted'))}</p>` : ''}
         <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('remaking') : tr('remake'))}</button></div>
       </div></form></div>`;
     return;
@@ -332,7 +348,8 @@ async function submitRemake() {
   const r = await api(`/api/books/${encodeURIComponent(book.id)}/contents`, { method: 'POST' });
   modal = null;
   renderDialog();
-  if (!r.ok) toast(tr('failed'));
+  // Bookmarks give the same contents every time, so say whether anything changed.
+  toast(tr(!r.ok ? 'failed' : r.data.same ? 'remadeSame' : 'remade'));
   Object.assign(ui, { node: null, loaded: null, summary: null });
   methods = null;
   await loadBook(book.id);
@@ -543,7 +560,10 @@ function connectionsPane() {
       ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}`}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }
-  return `<h3>${esc(tr('connections'))}</h3>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
+  // Where this PC has no OS sandbox, what that means for the agents, as docket-gits says it in its settings
+  const nosb = run && !run.sandbox ? `<h4>${esc(tr('nosb_head'))}</h4>
+    <div class="nosb-warn"><p>${esc(tr('nosb_help'))}</p><ul>${['limits', 'skills', 'yours'].map((k) => `<li>${esc(tr(`nosb_${k}`))}</li>`).join('')}</ul></div>` : '';
+  return `<h3>${esc(tr('connections'))}</h3>${nosb}${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
     <p><button class="btn" type="button" data-act="addConnection">+ ${esc(tr('addConnection'))}</button></p>${form}`;
 }
 
@@ -556,7 +576,7 @@ function connectionsPane() {
 function skillsPane() {
   const sp = sd.skillPlaces || { where: 'app', places: {} };
   const placeName = (p) => tr(`sk_place_${p}`);
-  const options = ['app', 'claude', 'hermes'].map((p) => {
+  const options = ['app', 'claude', 'opencode', 'hermes'].map((p) => {
     const here = p === 'app' || sp.places[p]?.available;
     return `<option value="${p}"${sp.where === p ? ' selected' : ''}${here ? '' : ' disabled'}>${esc(here ? placeName(p) : tr('sk_notHere', { place: placeName(p) }))}</option>`;
   }).join('');
@@ -671,7 +691,7 @@ function memoryPaneHtml() {
 }
 
 function renderSettings(pane) {
-  $('#hdrMid').innerHTML = '';
+  setMid();
   $('#hdrTools').innerHTML = '';
   if (!PANES.some(([id]) => id === pane)) pane = 'methods';
   if ((SAVED_PANES.includes(pane) || READ_PANES.includes(pane)) && !sd) { $('#main').innerHTML = ''; loadSettings().then(() => renderSettings(pane)); return; }
@@ -826,6 +846,7 @@ document.addEventListener('click', async (e) => {
     case 'pause': return bookAction('pause');
     case 'resume': return bookAction('resume');
     case 'retry': return bookAction(`nodes/${encodeURIComponent(ui.node)}/retry`);
+    case 'retryFailed': return retryFailed();
     case 'add': modal = { type: 'add' }; return renderAdd();
     case 'close': modal = null; return renderDialog();
     case 'attempts': return openAttempts();
@@ -862,7 +883,8 @@ window.addEventListener('hashchange', () => {
 });
 
 (async () => {
-  const r = await api('/api/auth');
+  const [r, s] = await Promise.all([api('/api/auth'), api('/api/run')]);
   user = r.data.user || '';
   render();
 })();
+  run = s.ok ? s.data : null;

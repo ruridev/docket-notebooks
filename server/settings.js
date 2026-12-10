@@ -12,7 +12,7 @@
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
 //   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
 //                connection '' for none (headings only)
-//   skillsFrom   where skills are read from first: 'app', 'claude' (Claude Code) or 'hermes' (Hermes Agent)
+//   skillsFrom   where skills are read from first: 'app', 'claude' (Claude Code), 'opencode' or 'hermes' (Hermes Agent)
 // Nothing secret is kept here. Everything the page sends is checked field by field; anything else is dropped.
 import crypto from 'node:crypto';
 import os from 'node:os';

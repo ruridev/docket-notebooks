@@ -89,8 +89,9 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'local' }] } } })).status, 400);
 });
 
-test('where skills are read from is one of the app, Claude Code and Hermes', () => {
+test('where skills are read from is one of the app, Claude Code, OpenCode and Hermes', () => {
   assert.equal(checkSettings({ skillsFrom: 'hermes' }).settings.skillsFrom, 'hermes');
+  assert.equal(checkSettings({ skillsFrom: 'opencode' }).settings.skillsFrom, 'opencode');
   assert.equal(checkSettings({ skillsFrom: '../x' }).settings.skillsFrom, 'app');
   assert.equal(checkSettings({}).settings.skillsFrom, 'app');
 });
@@ -163,6 +164,12 @@ test('the settings page copies a skill to customise, and installs into OpenCode 
     assert.deepEqual([put.installed.length, put.installs.opencode.skills.every((s) => s.state === 'current')], [all, true]);
     assert.ok(fs.existsSync(path.join(opencode, 'skills', 'docket-notebooks-study-notes', 'SKILL.md')));
     assert.equal((await app.call('/api/skills/install-as', { method: 'POST', body: { target: 'opencode', name: 'docket-notebooks-study-notes' } })).status, 409);
+
+    // OpenCode as the place skills are read from: the installed copy, once edited, is the one summaries use.
+    assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'opencode' } })).data.skillPlaces.where, 'opencode');
+    assert.equal((await app.call('/api/skills/docket-notebooks-study-notes')).data.skill.dir, null);
+    fs.appendFileSync(path.join(opencode, 'skills', 'docket-notebooks-study-notes', 'SKILL.md'), '\nMy rule.');
+    assert.match((await app.call('/api/skills/docket-notebooks-study-notes')).data.skill.dir, /skills\/docket-notebooks-study-notes$/);
 
     assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'claude' } })).data.skillPlaces.own.endsWith(`${path.basename(claude)}/skills`), true);
     const copied = (await app.call('/api/skills/docket-notebooks-study-notes/copy', { method: 'POST', body: { as: 'my-notes' } })).data;

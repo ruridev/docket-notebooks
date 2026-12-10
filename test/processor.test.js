@@ -107,9 +107,17 @@ test('a transient failure is tried again later; after the last try the part fail
   assert.equal(units(app)[2].status, 'pending');
   assert.equal(app.runs.state(app.books.get(app.id)), 'has_failures');
   assert.equal(app.work.attempts(app.id, u.id).length, MAX_TRIES);
+  assert.equal(app.runs.details(app.books.get(app.id)).failedUnits, 1);
   // Try again puts it back with its tries reset.
   assert.equal(app.runs.retry(app.id, 'n1').status, 200);
   assert.deepEqual([units(app)[0].status, units(app)[0].tries], ['pending', 0]);
+  assert.equal(app.runs.details(app.books.get(app.id)).failedUnits, 0);
+  // Trying all failed parts again does the same for every failed unit, and says how many.
+  for (const x of units(app).slice(0, 2)) Object.assign(x, { status: 'failed', tries: MAX_TRIES, fail: 'bad_output' });
+  const all = app.runs.retryFailed(app.id);
+  assert.deepEqual([all.status, all.body.count], [200, 2]);
+  assert.deepEqual(units(app).slice(0, 2).map((x) => [x.status, x.tries, x.fail]), [['pending', 0, undefined], ['pending', 0, undefined]]);
+  assert.equal(app.runs.retryFailed(app.id).status, 409);
 });
 
 test('an answer in the wrong shape counts as a transient failure, and the raw answer is kept', async () => {
@@ -318,7 +326,8 @@ test('making the contents again on a started book throws its summaries away and 
   await app.processor.step();
   assert.equal(app.books.get(app.id).status, 'done');
   // A reader that now finds nothing new: the bookmarks give the same two chapters.
-  assert.equal((await app.runs.remakeContents(app.id)).status, 200);
+  const r = await app.runs.remakeContents(app.id);
+  assert.deepEqual([r.status, r.body.same], [200, true]);
   const b = app.books.get(app.id);
   assert.deepEqual([b.status, b.method, b.startedAt], ['draft', undefined, undefined]);
   assert.equal(app.work.plan(app.id), null);

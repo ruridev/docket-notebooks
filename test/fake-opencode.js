@@ -1,6 +1,7 @@
 // A stand-in for the opencode CLI in the tests: answers like `opencode run --format json`, one JSON event per
 // line (step_start, text, step_finish with tokens), as OpenCode 1.19 and 2.5 print them. FAKE_OPENCODE picks how: ok
-// (default), fenced (the JSON in a code block), prose (no JSON), fail (an error event and exit 1), slow (waits).
+// (default), fenced (the JSON in a code block), prose (no JSON), fail (an error event and exit 1), slow (waits),
+// no_schema (a model server that refuses response_format: an error event and exit 1 when the config sends one).
 // FAKE_OPENCODE_VERSION picks which OpenCode it is, by its --version and the flags its `run --help` lists:
 // 1.19.6 (default; --command, --title), 2.5.1 (a background service, --standalone, no --command), 9.0.0 (2.5.1's
 // flags, a version never checked), 0.9.0 (no --format json), service (--server without --standalone).
@@ -46,6 +47,12 @@ process.stdin.on('end', async () => {
   if (process.env.FAKE_OPENCODE_LOG) fs.appendFileSync(process.env.FAKE_OPENCODE_LOG, JSON.stringify({ args, stdin, cwd: process.cwd(), env, skills: skillsIn(process.env.XDG_CONFIG_HOME) }) + '\n');
   emit('step_start', { type: 'step-start' });
   if (mode === 'slow') await new Promise((r) => setTimeout(r, 3000));
+  const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
+  const sendsSchema = Object.values(config.provider?.docket?.models || {}).some((m) => m.options?.response_format);
+  if (mode === 'no_schema' && sendsSchema) {
+    process.stdout.write(JSON.stringify({ type: 'error', timestamp: 1, sessionID: session, error: { name: 'APIError', data: { message: "Bad request: 'response_format' is not supported" } } }) + '\n');
+    process.exit(1);
+  }
   if (mode === 'fail') {
     process.stdout.write(JSON.stringify({ type: 'error', timestamp: 1, sessionID: session, error: { name: 'APIError', data: { message: 'model server unavailable' } } }) + '\n');
     process.exit(1);

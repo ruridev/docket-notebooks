@@ -112,9 +112,9 @@ export function createHermes(connection, { model: methodModel = '', effort = '' 
       '--ignore-user-config', '--ignore-rules', '--provider', 'custom', '--base-url', baseUrl, '-m', model,
       ...(HERMES_EFFORTS.includes(effort) && effort ? ['--reasoning', effort] : [])];
     const [cmd0, args0] = command(bin, args);
-    const { cmd, args: argv } = fenced(cmd0, args0, run, baseUrl);
-    const env = { ...process.env, HERMES_HOME: run.home, ...(process.platform !== 'win32' && { HOME: run.home }) };
-    const { code, out, err } = await runRecorded({ cmd, args: argv, env, cwd: run.work, stdin: query, dir: runsDir,
+    const f = await fenced(cmd0, args0, run, baseUrl);
+    const env = { ...process.env, HERMES_HOME: run.home, ...(process.platform !== 'win32' && { HOME: run.home }), ...f.env };
+    const { code, out, err } = await runRecorded({ cmd: f.cmd, args: f.args, env, cwd: run.work, stdin: query, dir: runsDir,
       header: runHeader({ agent: 'hermes', skill, model, prompt: query }), timeoutMs, signal, onEnd: run.remove });
     const result = resultIn(out);
     const text = result?.text ?? '';
