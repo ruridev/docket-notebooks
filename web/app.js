@@ -885,6 +885,6 @@ window.addEventListener('hashchange', () => {
 (async () => {
   const [r, s] = await Promise.all([api('/api/auth'), api('/api/run')]);
   user = r.data.user || '';
+  run = s.ok ? s.data : null;
   render();
 })();
-  run = s.ok ? s.data : null;

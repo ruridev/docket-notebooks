@@ -8,26 +8,33 @@ Please report security problems privately through [GitHub's private vulnerabilit
 
 ## What docket-notebooks reads, writes and sends
 
-- **Reads** the book files you add, once, and only from your home folder or the folders in `DOCKET_NOTEBOOKS_ROOTS`. A path is resolved (links followed) before it is checked, and only `.pdf`, `.txt`, `.md` and `.markdown` files are taken. After that the API takes book ids, never paths.
-- **Writes** in `data/`: the account, the settings, each book's text, contents, plan, notes and attempts (with the model's raw answers). The book files themselves are never copied or changed.
-- **Keeps a record of every model run** where the agent keeps its own (see [run records](setup.md#run-records)): Claude Code's session files under `~/.claude/projects/`, and one JSONL file per run under `~/.local/share/opencode/runs/docket-notebooks/` (OpenCode) or `<Hermes home>/runs/docket-notebooks/` (Hermes). They hold the prompts, with the book's text, and the answers. docket-notebooks never deletes them.
-- **Sends** the text of your books to the model you set up, and to nothing else:
-  - OpenCode and Hermes Agent run on this PC (`opencode run`, `hermes chat`) and send the prompt to the model server set in the connection; docket-notebooks never reads their keys, `.env` or `auth.json`, and of their settings only two lines of Hermes' `config.yaml` (`model.base_url`, `model.default`) when a Hermes connection leaves them empty; it never writes them;
-  - Claude Code runs as `claude -p` on this PC, which sends the prompt to Anthropic as Claude Code always does.
-
-  There is no telemetry.
+- **Reads** the book files you add, once, and only `.pdf`, `.txt`, `.md` and `.markdown` files in your home folder or the folders in `DOCKET_NOTEBOOKS_ROOTS`. Links are followed before the path is checked.
+- **Writes** in `data/`: the account, the settings, each book's text, contents, notes and attempts with the model's raw answers. Book files are never copied or changed.
+- **Leaves a record of every model run** where the agent keeps its own, with the prompts (including the book's text) and the answers. docket-notebooks never deletes them ([run records](setup.md#run-records)).
+- **Sends** the books' text only to the model you set up. With OpenCode or Hermes Agent it goes to the model server in the connection. With Claude Code it goes to Anthropic, as with any Claude Code use. There is no telemetry.
+- **Agents' own files**: it never reads the agents' keys, history or settings, except Hermes' model server and model lines when a Hermes connection leaves them empty. It never changes an agent's settings or installs the Claude Code plugin. It writes into an agent's skills folder only when you press **Copy to customise** or **Install in …**, and never over a skill you changed.
 
 ## What docket-notebooks protects
 
-- The page and the API listen on `127.0.0.1` only, so they cannot be reached from another device.
-- The API checks the `Host` header (against DNS rebinding), the `Origin` header and a custom `X-Docket-Notebooks` header to reject requests from other web pages, and needs the signed-in session and its API token. No other page may show it in a frame.
-- `data/` is created with mode 0700 and its files with 0600 (owner only); on Windows it gets an access list for your user only (`icacls`). A program running as your user can still read it, so this is no defense against malware on your account. Don't run docket-notebooks on a PC you share with other people.
-- PDFs are read by PDF.js in a separate process with a memory cap and a time limit, with scripts off, so a huge or broken file can't stall the server.
-- Claude Code is run with an argument list (no shell), in the app's own folder (`data/claude-cwd`), with no tools, no MCP servers and no `CLAUDE.md` files, with your Claude Code settings, and the prompt on stdin. A skill that isn't in Claude Code's skills folder is copied into that folder.
-- OpenCode and Hermes Agent are run the same way (an argument list, the prompt on stdin), each call in a fresh run folder removed afterwards: a new home holding only read-only copies of the step skill it needs and the skills that step uses, none of your other skills or agent settings. OpenCode gets every tool off; Hermes only its skills tools, which it needs to follow a skill and which can touch only that copy. Both get docket-notebooks' own environment variables.
-  - Where the PC has an OS sandbox (`sandbox-exec` on macOS, a bubblewrap that can start on Linux), the agent always runs in it: it can write only the run folder, can't read your keys, the agents' settings or `data/`, and reaches only the model server. A server on this PC (`127.0.0.1`, `localhost`) is reached at its port; a server elsewhere only through a proxy of the run's own on `127.0.0.1`, which connects to that server's host and port and refuses everything else.
-  - Where it has none (Windows, or Linux where bubblewrap is missing or can't start), the agent runs without one, as your user. Only its own limits above hold it: nothing in the OS keeps it from your files and keys, `data/` or the network. The run folder still keeps your skills as they are. The page marks this with **No sandbox** in the header, and **Settings › Connections** says what it means. There is no setting that turns the sandbox off where it exists, or on where it doesn't.
-- Skills are read from the `skills` folder of Claude Code, OpenCode or Hermes Agent only when you pick it in the settings. The app writes into an agent's skills folder only when you press a button (**Copy to customise**, **Install in …**), under a name that is free or over a copy it installed that nobody has changed. It never installs the Claude Code plugin and never changes an agent's settings file. It doesn't open their keys, `.env` or history, nor their settings except the two Hermes lines above.
-- The book's text and earlier notes go to the model between `<source>` markers, as data the prompts say not to follow. A model can still be misled by text written to do that; the worst it can do here is write wrong notes, since it has no tools that reach beyond its run folder and nothing it writes is run.
-- The page draws notes and raw answers as text, never as HTML. Scripts load only from docket-notebooks itself (`Content-Security-Policy`).
-- Error responses never include file paths or stack traces; those stay in the server's own output.
+- The page and the API listen on `127.0.0.1` only. The API checks the `Host` and `Origin` headers, needs a custom header, the signed-in session and its API token, and can't be shown in a frame on another page.
+- `data/` is readable by your user only. Any program running as your user can still read it, so this is no defense against malware on your account. Don't run docket-notebooks on a PC you share with other people.
+- PDFs are read in a separate process with a memory cap, a time limit and scripts off, so a huge or broken file can't stall the server.
+- Notes and raw answers are drawn as text, never as HTML, and scripts load only from docket-notebooks itself.
+- Error responses don't include file paths or stack traces.
+- Claude Code runs with no tools, no MCP servers and no `CLAUDE.md` files, in the app's own folder.
+- OpenCode runs with every tool off, and Hermes Agent with only its skills tools, which it needs to follow a skill. Each run gets a fresh folder that is removed afterwards, holding a read-only copy of the skills that step uses and none of your other skills or agent settings.
+- Where the PC has an OS sandbox (macOS, and Linux with a bubblewrap that can start), the agent always runs in it. It can write only its run folder, can't read your keys, the agents' settings or `data/`, and can reach only the model server.
+
+## What to set
+
+- Keep `DOCKET_NOTEBOOKS_ROOTS` to the folders your books are in, if your home folder holds more than you want the app to read.
+- To keep the books' text on this PC, use OpenCode or Hermes Agent with a model server on this PC.
+- On Linux, install bubblewrap so agents run in a sandbox.
+
+## What a run can still do
+
+The book's text goes to the model marked as data the prompts say not to follow. A book written to mislead a model can still make it write wrong notes. With the limits above it can't do more: it has no tools that reach beyond its run folder, and nothing it writes is run.
+
+## Without an OS sandbox
+
+On Windows, and on Linux where bubblewrap is missing or can't start, OpenCode and Hermes Agent run without a sandbox, as your user. Only the agent's own limits above hold it; nothing in the OS keeps it from your files, your keys, `data/` or the network. The fresh run folder still keeps your skills unchanged. The page shows **No sandbox** in the header, and **Settings › Connections** explains it. There is no setting to turn the sandbox off where it exists, or on where it doesn't.
