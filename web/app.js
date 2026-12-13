@@ -218,6 +218,7 @@ function renderBook() {
       ${book.status === 'paused' ? `<button class="btn" type="button" data-act="resume">${esc(tr('resume'))}</button>` : ''}
       ${book.failedUnits ? `<button class="btn" type="button" data-act="retryFailed">${esc(tr('retryFailed'))}</button>` : ''}
       ${book.oldUnits ? `<button class="btn" type="button" data-act="resumOld">${esc(tr('resumOld'))}</button>` : ''}
+      ${book.mixedUnits ? `<button class="btn" type="button" data-act="fixLanguage" title="${esc(tr('fixLanguageHelp'))}">${esc(tr('fixLanguage'))}</button>` : ''}
       ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}`;
   }
   if (started() && !ui.node) ui.node = 'book';
@@ -266,6 +267,15 @@ async function retryFailed() {
   renderBook();
 }
 
+// The parts with words in other languages go through the language check again, saying how many.
+async function fixLanguage() {
+  ui.loaded = null;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/fix-language`, { method: 'POST' });
+  toast(r.ok ? tr('fixLanguageStarted', { n: r.data.units }) : tr('failed'));
+  await loadBook(book.id);
+  renderBook();
+}
+
 // ---------- attempts and writing a part again ----------
 const minSec = (ms) => (ms >= 60_000 ? tr('minSec', { m: Math.floor(ms / 60_000), s: Math.round((ms % 60_000) / 1000) }) : tr('sec', { s: Math.round(ms / 1000) }));
 const when = (iso) => new Date(iso).toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -294,8 +304,8 @@ function attemptsBody() {
   const many = modal.units.length > 1;
   return `${about}${modal.units.map((u) => `<section class="att-unit">${many ? `<h3>${esc(name(u))}</h3>` : ''}
     ${u.attempts.length ? u.attempts.map((a) => `<div class="att">
-      <div class="att-head"><span class="${a.ok ? 'ok' : 'err'}">${esc(a.ok ? tr('attOk') : tr('attFail', { code: a.code || a.kind || '' }))}</span><span class="muted">${esc(when(a.at))}</span><span class="muted">${esc(minSec(a.ms || 0))}</span></div>
-      ${a.message && !a.ok ? `<p class="att-msg">${esc(a.message)}</p>` : ''}
+      <div class="att-head"><span class="${a.ok ? 'ok' : 'err'}">${esc((a.step === 'language' ? `${tr('attLanguage')} · ` : '') + (a.ok ? tr('attOk') : tr('attFail', { code: a.code || a.kind || '' })))}</span><span class="muted">${esc(when(a.at))}</span><span class="muted">${esc(minSec(a.ms || 0))}</span></div>
+      ${a.message && (!a.ok || a.step === 'language') ? `<p class="att-msg">${esc(a.ok ? tr('attLanguageWords', { words: a.message }) : a.message)}</p>` : ''}
       ${a.raw ? `<details><summary>${esc(tr('rawAnswer'))}</summary><pre>${esc(a.raw)}</pre></details>` : ''}
     </div>`).join('') : `<p class="muted">${esc(tr('noAttempts'))}</p>`}</section>`).join('')}`;
 }
@@ -847,6 +857,7 @@ document.addEventListener('click', async (e) => {
     case 'resume': return bookAction('resume');
     case 'retry': return bookAction(`nodes/${encodeURIComponent(ui.node)}/retry`);
     case 'retryFailed': return retryFailed();
+    case 'fixLanguage': return fixLanguage();
     case 'add': modal = { type: 'add' }; return renderAdd();
     case 'close': modal = null; return renderDialog();
     case 'attempts': return openAttempts();

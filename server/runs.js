@@ -7,6 +7,7 @@ import { registerHashOf } from './processor.js';
 import { hashesFromVersions } from './legacy.js';
 import { SLOTS, SLOT_NAMES, stepsOf } from './layers.js';
 import { usesText } from './prompt.js';
+import { bookTextOf, findStray } from './language.js';
 
 const MIN_BUDGET = 500;
 
@@ -196,6 +197,7 @@ export class Runs {
       delete u.fail;
       delete u.retryAt;
       if (hint && u.kind !== 'chunk') u.hint = hint; else delete u.hint;
+      delete u.fixLanguage;
     }
     this.work.savePlan(id);
     if (book.status === 'done' || book.status === 'canceled') this.books.update(id, (b) => { b.status = 'running'; delete b.doneAt; });
@@ -237,6 +239,8 @@ export class Runs {
       failedUnits: plan ? plan.units.filter((u) => u.status === 'failed').length : 0,
       // How many units "write the old parts again" would run; 0 hides it.
       oldUnits: plan && book.method ? this.oldUnits(book, plan).length : 0,
+      // How many units "fix words in other languages" would check again; 0 hides it.
+      mixedUnits: plan && book.method ? this.mixedUnits(book, plan).length : 0,
     };
   }
 
@@ -320,6 +324,40 @@ export class Runs {
     return plan.units.filter((u) => again.has(u.id));
   }
 
+  /**
+   * Done units whose notes have words in a script their language doesn't use (language.js). Counted once
+   * for each result and kept on the unit as mixed (the processor sets it for the notes it writes).
+   */
+  mixedUnits(book, plan) {
+    let bookText = null;
+    let changed = false;
+    for (const u of plan.units) {
+      if (u.status !== 'done' || u.mixed !== undefined) continue;
+      const r = this.work.result(book.id, u.id);
+      u.mixed = r ? findStray(r.output, { data: r.data, title: r.title ?? null }, r.language || book.method.language, () => (bookText ??= bookTextOf(this.work.pages(book.id)))).length : 0;
+      changed = true;
+    }
+    if (changed) this.work.savePlan(book.id);
+    return plan.units.filter((u) => u.status === 'done' && u.mixed > 0);
+  }
+
+  /**
+   * Puts every unit with words in other languages through the language check again (see mixedUnits): only
+   * those passages are written again; the notes are not summarized again and the parts above are left.
+   */
+  fixLanguage(id) {
+    const book = this.books.get(id);
+    const plan = this.work.plan(id);
+    if (!book || !plan) return { status: 404, body: { error: 'not_found' } };
+    const units = this.mixedUnits(book, plan);
+    if (!units.length) return { status: 409, body: { error: 'nothing' } };
+    for (const u of units) { u.status = 'pending'; u.fixLanguage = true; u.tries = 0; delete u.fail; delete u.retryAt; }
+    this.work.savePlan(id);
+    if (book.status === 'done' || book.status === 'canceled') this.books.update(id, (b) => { b.status = 'running'; delete b.doneAt; });
+    this.processor.wake();
+    return { status: 200, body: { units: units.length } };
+  }
+
   /** Writes again every part made with an earlier skill version, bottom up (see oldUnits). */
   resummarizeOld(id) {
     const book = this.books.get(id);
@@ -328,7 +366,7 @@ export class Runs {
     const units = this.oldUnits(book, plan);
     if (!units.length) return { status: 409, body: { error: 'nothing' } };
     if (units.some((u) => u.status === 'running')) return { status: 409, body: { error: 'running' } };
-    for (const u of units) { u.status = 'pending'; u.tries = 0; delete u.fail; delete u.retryAt; delete u.hint; }
+    for (const u of units) { u.status = 'pending'; u.tries = 0; delete u.fail; delete u.retryAt; delete u.hint; delete u.fixLanguage; }
     this.work.savePlan(id);
     if (book.status === 'done' || book.status === 'canceled') this.books.update(id, (b) => { b.status = 'running'; delete b.doneAt; });
     this.processor.wake();
@@ -350,7 +388,7 @@ export class Runs {
       u.status = had ? 'done' : 'canceled';
       // Its hashes are read again from the result it keeps.
       if (had) { delete u.skillHash; delete u.levelHash; delete u.registerHash; delete u.stepHash; }
-      delete u.retryAt; delete u.fail; delete u.hint;
+      delete u.retryAt; delete u.fail; delete u.hint; delete u.fixLanguage;
     }
     this.work.savePlan(id);
     this.processor.cancel(id);
@@ -385,6 +423,8 @@ export class Runs {
     if (c && req.method === 'POST') return this.cancel(c[1]);
     const f = pathname.match(/^\/api\/books\/([^/]+)\/retry-failed$/);
     if (f && req.method === 'POST') return this.retryFailed(f[1]);
+    const x = pathname.match(/^\/api\/books\/([^/]+)\/fix-language$/);
+    if (x && req.method === 'POST') return this.fixLanguage(x[1]);
     const o = pathname.match(/^\/api\/books\/([^/]+)\/resummarize-old$/);
     if (o && req.method === 'POST') return this.resummarizeOld(o[1]);
     if (pathname === '/api/methods' && req.method === 'GET') {

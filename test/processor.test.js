@@ -203,6 +203,102 @@ test('notes in another language than the one asked for are tried again', async (
   assert.deepEqual([u.status, u.fail, u.tries], ['pending', 'wrong_language', 1]);
 });
 
+/** A provider that answers in Korean: notes with lead, and language-check calls with fix(items). */
+const korean = ({ lead, fix }) => {
+  const calls = [];
+  return { calls, provider: { ...createFake(), async call(c) {
+    calls.push(c);
+    const json = c.schema.required.includes('items')
+      ? { items: fix(c.user) }
+      : { title: '제목', lead: [lead], sections: [{ heading: '요점', points: [{ text: '한국어로 쓴 요점임', details: [] }] }], terms: [], closing: '' };
+    return { json, raw: JSON.stringify(json), model: 'm', usage: {} };
+  } } };
+};
+
+test('words in another script are written again by the language check, and the notes keep the rest', async () => {
+  const k = korean({ lead: '팀의 신뢰를留下来的 사람들이 지킴', fix: () => ['팀의 신뢰를 남은 사람들이 지킴'] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  const u = units(app)[0];
+  assert.equal(u.status, 'done');
+  assert.equal(k.calls.length, 2);
+  assert.equal(k.calls[1].skill, null);
+  assert.match(k.calls[1].user, /<source>\n팀의 신뢰를留下来的 사람들이 지킴\n<\/source>\nWords to put into Korean: 留下来的/);
+  const r = app.work.result(app.id, u.id);
+  assert.deepEqual(r.data.lead, ['팀의 신뢰를 남은 사람들이 지킴']);
+  assert.equal(r.data.sections[0].points[0].text, '한국어로 쓴 요점임');
+  assert.deepEqual(r.languageFixed, ['留下来的']);
+  assert.deepEqual(app.work.attempts(app.id, u.id).map((a) => [a.step || 'write', a.ok]), [['write', true], ['language', true]]);
+});
+
+test('words the language check can not fix make the part be written again from the start', async () => {
+  const k = korean({ lead: '팀의 신뢰를留下来的 사람들이 지킴', fix: (user) => [/<source>\n([^\n]*)/.exec(user)[1]] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  const u = units(app)[0];
+  assert.deepEqual([u.status, u.fail, u.tries], ['pending', 'mixed_language', 1]);
+  assert.equal(k.calls.length, 3);
+  assert.equal(app.work.result(app.id, u.id), null);
+});
+
+test('a short answer from the language check is not taken: the passage would lose content', async () => {
+  const k = korean({ lead: '팀의 신뢰를留下来的 사람들이 지킴', fix: () => ['팀'] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  assert.equal(units(app)[0].fail, 'mixed_language');
+});
+
+test('notes kept from before the language check have only their slips fixed, as a new version', async () => {
+  const k = korean({ lead: '팀의 신뢰를 남은 사람들이 지킴', fix: () => ['팀의 신뢰를 남은 사람들이 지킴'] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await runAll(app);
+  await app.processor.step();
+  assert.equal(app.books.get(app.id).status, 'done');
+  // Notes written before the check: a slip in the saved result, the unit not yet counted.
+  const u = units(app)[0];
+  const saved = app.work.result(app.id, u.id);
+  app.work.saveResult(app.id, u.id, { ...saved, data: { ...saved.data, lead: ['팀의 신뢰를留下来的 사람들이 지킴'] } });
+  delete u.mixed;
+  const book = app.books.get(app.id);
+  assert.equal(app.runs.details(book).mixedUnits, 1);
+  assert.deepEqual(app.runs.fixLanguage(app.id).body, { units: 1 });
+  assert.equal(app.books.get(app.id).status, 'running');
+  const before = k.calls.length;
+  await runAll(app);
+  await app.processor.step();
+  assert.equal(k.calls.length, before + 1);
+  assert.equal(k.calls.at(-1).skill, null);
+  const r = app.work.result(app.id, u.id);
+  assert.deepEqual([r.rev, r.data.lead, r.languageFixed, r.skill, r.title], [3, ['팀의 신뢰를 남은 사람들이 지킴'], ['留下来的'], saved.skill, saved.title]);
+  assert.deepEqual([u.status, u.mixed, u.fixLanguage], ['done', 0, undefined]);
+  assert.equal(app.books.get(app.id).status, 'done');
+  assert.equal(app.runs.details(app.books.get(app.id)).mixedUnits, 0);
+  assert.equal(app.runs.fixLanguage(app.id).status, 409);
+});
+
+test('slips the check can not fix in kept notes stay counted, and the notes are not written again', async () => {
+  const k = korean({ lead: '팀의 신뢰를 남은 사람들이 지킴', fix: (user) => [/<source>\n([^\n]*)/.exec(user)[1]] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await runAll(app);
+  await app.processor.step();
+  const u = units(app)[0];
+  const saved = app.work.result(app.id, u.id);
+  app.work.saveResult(app.id, u.id, { ...saved, data: { ...saved.data, lead: ['팀의 신뢰를留下来的 사람들이 지킴'] } });
+  delete u.mixed;
+  app.runs.fixLanguage(app.id);
+  const before = k.calls.length;
+  await runAll(app);
+  assert.equal(k.calls.length, before + 2);
+  assert.ok(k.calls.slice(before).every((c) => c.schema.required.includes('items')));
+  assert.deepEqual([u.status, u.mixed], ['done', 1]);
+  assert.equal(app.work.result(app.id, u.id).rev, 2);
+});
+
 test('a done part shows its summary; writing it again keeps it on show, takes the reason as a hint and makes a new version', async () => {
   const seen = [];
   const fake = createFake();

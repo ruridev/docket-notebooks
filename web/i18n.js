@@ -8,7 +8,7 @@ window.I18N = {
     toc_src_outline: '목차: PDF 책갈피', toc_src_markdown: '목차: 문서의 제목', toc_src_contents: '목차: 책의 차례 쪽과 제목', toc_src_headings: '목차: 큰 글자 제목', toc_src_pages: '목차: 쪽 묶음', err_s_toc_connection: '목차 읽기의 연결을 다시 골라 주세요.',
     termsTitle: '알아 두면 좋은 말', limitsTitle: '원문이 밝힌 한계', attempts: '시도 기록', resummarize: '다시 요약', rewriting: '이 항목을 다시 요약하고 있어요. 새 요약이 나올 때까지 지금 요약을 보여 줘요.', oldVersion: '이 요약은 지금보다 이전 판의 스킬로 만들었어요.',
     minSec: '{m}분 {s}초', sec: '{s}초', aboutMethod: '요약 방법', aboutAt: '만든 때', aboutTook: '걸린 시간', aboutHint: '다시 요약한 이유',
-    unitPiece: '조각 {k}/{n}', unitGroup: '묶음', unitWhole: '이 항목', attOk: '성공', attFail: '실패: {code}', rawAnswer: '원래 출력', noAttempts: '아직 시도가 없어요.',
+    unitPiece: '조각 {k}/{n}', unitGroup: '묶음', unitWhole: '이 항목', attOk: '성공', fixLanguage: '다른 언어로 쓴 말 고치기', fixLanguageHelp: '요약에 섞여 들어간 다른 언어(한국어 요약의 한자·가나 등)를 그 문장만 요약 언어로 고쳐 써요. 요약을 처음부터 다시 쓰지는 않아요.', fixLanguageStarted: '항목 {n}개의 다른 언어로 쓴 말을 고치기 시작했어요.', attLanguage: '언어 검수', attLanguageWords: '다른 언어로 쓴 말을 고쳐 씀: {words}', attFail: '실패: {code}', rawAnswer: '원래 출력', noAttempts: '아직 시도가 없어요.',
     resumHelp: '같은 요약 방법으로 원문에서 다시 요약해요. 이유를 적으면 모델에게 참고로 전해요.', resumReason: '이유 (선택)',
    
     methods: '요약 방법', connections: '연결', memoryPane: '메모리', addMethod: '요약 방법 추가', addConnection: '연결 추가', newMethod: '새 요약 방법', newConnection: '새 연결', toSettings: '요약 방법 만들기',
@@ -60,7 +60,7 @@ window.I18N = {
     toc_src_outline: '目次: PDF のしおり', toc_src_markdown: '目次: 文書の見出し', toc_src_contents: '目次: 本の目次ページと見出し', toc_src_headings: '目次: 大きな文字の見出し', toc_src_pages: '目次: ページのまとまり', err_s_toc_connection: '目次の読み取りの接続を選び直してください。',
     termsTitle: '知っておきたい言葉', limitsTitle: '原文が述べる限界', attempts: '試行の記録', resummarize: 'もう一度要約', rewriting: 'この項目をもう一度要約しています。新しい要約ができるまで今の要約を表示します。', oldVersion: 'この要約は今より前の版のスキルで作られました。',
     minSec: '{m}分{s}秒', sec: '{s}秒', aboutMethod: '要約方法', aboutAt: '作成日時', aboutTook: 'かかった時間', aboutHint: 'もう一度要約した理由',
-    unitPiece: '断片 {k}/{n}', unitGroup: 'まとめ', unitWhole: 'この項目', attOk: '成功', attFail: '失敗: {code}', rawAnswer: '元の出力', noAttempts: 'まだ試行がありません。',
+    unitPiece: '断片 {k}/{n}', unitGroup: 'まとめ', unitWhole: 'この項目', attOk: '成功', fixLanguage: '別の言語で書かれた語を直す', fixLanguageHelp: '要約に混ざった別の言語（日本語の要約のハングルなど）を、その文だけ要約の言語で書き直します。要約を最初から書き直しはしません。', fixLanguageStarted: '{n} 項目の別の言語で書かれた語を直し始めました。', attLanguage: '言語チェック', attLanguageWords: '別の言語で書かれた語を書き直した: {words}', attFail: '失敗: {code}', rawAnswer: '元の出力', noAttempts: 'まだ試行がありません。',
     resumHelp: '同じ要約方法で原文からもう一度要約します。理由を書くとモデルに参考として伝えます。', resumReason: '理由 (任意)',
    
     methods: '要約方法', connections: '接続', memoryPane: 'メモリ', addMethod: '要約方法を追加', addConnection: '接続を追加', newMethod: '新しい要約方法', newConnection: '新しい接続', toSettings: '要約方法を作る',
@@ -112,7 +112,7 @@ window.I18N = {
     toc_src_outline: 'Contents: PDF bookmarks', toc_src_markdown: 'Contents: document headings', toc_src_contents: "Contents: the book's contents page and headings", toc_src_headings: 'Contents: large-type headings', toc_src_pages: 'Contents: groups of pages', err_s_toc_connection: 'Pick the connection for contents reading again.',
     termsTitle: 'Terms worth knowing', limitsTitle: 'Limits the text states', attempts: 'Attempts', resummarize: 'Summarize again', rewriting: 'This part is being summarized again. The current summary stays until the new one is in.', oldVersion: 'This summary was written with an earlier version of the skill.',
     minSec: '{m} min {s} s', sec: '{s} s', aboutMethod: 'Summary method', aboutAt: 'Written', aboutTook: 'Took', aboutHint: 'Reason for writing it again',
-    unitPiece: 'Piece {k}/{n}', unitGroup: 'Group', unitWhole: 'This part', attOk: 'Done', attFail: 'Failed: {code}', rawAnswer: 'Raw answer', noAttempts: 'No attempts yet.',
+    unitPiece: 'Piece {k}/{n}', unitGroup: 'Group', unitWhole: 'This part', attOk: 'Done', fixLanguage: 'Fix words in other languages', fixLanguageHelp: 'Rewrites, in the summary\'s language, only the sentences that have words in another language or script slipped in (such as Chinese characters in Korean notes). The notes are not summarized again.', fixLanguageStarted: 'Started fixing words in other languages in {n} units.', attLanguage: 'Language check', attLanguageWords: 'Rewrote words written in another language: {words}', attFail: 'Failed: {code}', rawAnswer: 'Raw answer', noAttempts: 'No attempts yet.',
     resumHelp: 'Summarizes this part again from the text with the same summary method. A reason, if you give one, goes to the model as a hint.', resumReason: 'Reason (optional)',
    
     methods: 'Summary methods', connections: 'Connections', memoryPane: 'Memory', addMethod: 'Add a summary method', addConnection: 'Add a connection', newMethod: 'New summary method', newConnection: 'New connection', toSettings: 'Make a summary method',
