@@ -11,7 +11,8 @@
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
 //   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
 //                connection '' for none (headings only)
-//   skillsFrom   where skills are read from first: 'app', 'claude' (Claude Code), 'opencode' or 'hermes' (Hermes Agent)
+//   skillsFrom   where skills are read from first: 'app', 'claude' (Claude Code) or 'agents' (the Agent Skills folder,
+//                ~/.agents/skills); saved 'opencode' or 'hermes' read as 'app'
 // Nothing secret is kept here. Everything the page sends is checked field by field; anything else is dropped.
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -135,6 +136,8 @@ export class Settings {
     // Methods saved before the layers name one skill: read as step skills, saved with them next time.
     this.value.methods = this.value.methods.map(migrateMethod);
     this.value.connections = this.value.connections.map(migrateConnection);
+    // Skills read from OpenCode or Hermes Agent, which no connection runs any more: from the app's and the workspace's
+    if (!PLACES.includes(this.value.skillsFrom)) this.value.skillsFrom = 'app';
     // Reasoning levels belonged to Hermes; a local LLM takes none.
     const local = new Set(this.value.connections.filter((c) => c.kind === 'local').map((c) => c.id));
     this.value.methods = this.value.methods.map((m) => (local.has(m.connection) && m.effort ? { ...m, effort: '' } : m));
@@ -195,14 +198,9 @@ function skillPlaces(skills, where) {
   return { where, places, own: own ? shownPath(own) : '' };
 }
 
-/** For OpenCode and Hermes: whether it is here, the folder the app's skills go to, and where each of them stands. */
+/** Where the app's skills can be installed (the Agent Skills folder): the folder, and where each of them stands. */
 function installs(skills) {
-  const out = {};
-  for (const target of TARGETS) {
-    const available = skills.available(target);
-    out[target] = { available, dir: shownPath(skills.installRoot(target)), skills: available ? skills.installState(target) : [] };
-  }
-  return out;
+  return Object.fromEntries(TARGETS.map((target) => [target, { dir: shownPath(skills.root(target)), skills: skills.installState(target) }]));
 }
 
 /**
@@ -234,7 +232,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection, ru
   const setPlace = (place) => settings.save({ ...settings.get(), skillsFrom: place });
   // Each skill with its layer, input, output and the skills it uses, so the page offers each step only the step
   // skills that fit it.
-  const skillList = () => skills.list().map(({ name, title, description, layer, input, output, uses }) => ({ name, title, description, layer, input, output, uses }));
+  const skillList = () => skills.list().map(({ name, title, titles, description, descriptions, layer, input, output, uses, from }) => ({ name, title, titles, description, descriptions, layer, input, output, uses, from }));
   const stepProblem = stepProblemFor(skills, () => settings.get().methods);
   return async (req, pathname, body) => {
     if (pathname === '/api/settings' && req.method === 'GET') {
@@ -258,16 +256,16 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection, ru
       if ((await body())?.fresh) forgetPlugin();
       return { status: 200, body: { plugin: await pluginState(settings, skills) } };
     }
-    // Installs the app's skills into OpenCode or Hermes: the missing ones, and new versions of untouched copies.
+    // Installs the app's skills into the Agent Skills folder: the missing ones, and new versions of untouched copies.
     if (pathname === '/api/skills/install' && req.method === 'POST') {
       const target = (await body())?.target;
-      if (!TARGETS.includes(target) || !skills.available(target)) return { status: 400, body: { error: 'target' } };
-      return { status: 200, body: { ...skills.install(target), installs: installs(skills) } };
+      if (!skills.canInstall(target)) return { status: 400, body: { error: 'target' } };
+      return { status: 200, body: { ...skills.install(target), installs: installs(skills), skillPlaces: skillPlaces(skills, settings.get().skillsFrom) } };
     }
     // One of the app's skills, under a new name next to a copy the user changed.
     if (pathname === '/api/skills/install-as' && req.method === 'POST') {
       const { target, name } = (await body()) || {};
-      if (!TARGETS.includes(target) || !skills.available(target)) return { status: 400, body: { error: 'target' } };
+      if (!skills.canInstall(target)) return { status: 400, body: { error: 'target' } };
       if (!skills.installState(target).some((s) => s.name === name && s.state === 'edited')) return { status: 409, body: { error: 'nothing' } };
       return { status: 200, body: { as: skills.installAs(target, name), installs: installs(skills) } };
     }
@@ -290,7 +288,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection, ru
       const skill = skills.get(k[1]);
       if (!skill) return { status: 404, body: { error: 'not_found' } };
       return { status: 200, body: { skill: {
-        name: skill.name, title: skill.title, layer: skill.layer, input: skill.input, output: skill.output, uses: skill.uses,
+        name: skill.name, title: skill.title, titles: skill.titles, layer: skill.layer, input: skill.input, output: skill.output, uses: skill.uses,
         system: skill.system, prompt: skill.prompt ?? null, prompts: skill.prompts ?? null, register: skill.register,
         // The folder only when it is outside the app; why the environment's copy was passed over, when it was.
         dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null,

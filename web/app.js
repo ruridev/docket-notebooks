@@ -509,6 +509,10 @@ const LAYER_ORDER = ['step', 'module', 'function', 'legacy'];
 const DEFAULT_STYLE = 'docket-notebooks-study-notes';
 const stepsFor = (style) => Object.fromEntries(Object.keys(STEPS).map((s) => [s, `${style}-${s}`]));
 
+/** A skill's title and description in the page's language, where the skill gives them (metadata title-<lang>), else as written. */
+const skTitle = (k) => k?.titles?.[lang] || k?.title || '';
+const skDesc = (k) => k?.descriptions?.[lang] || k?.description || '';
+
 /** The step skills that fit a step; a skill of before the layers only when the method has it there already. */
 function stepChoices(slot, current) {
   const want = STEPS[slot];
@@ -520,7 +524,7 @@ function styles() {
   const names = new Set(sd.skills.filter((k) => k.layer === 'step').map((k) => k.name));
   return sd.skills.filter((k) => k.layer === 'step' && k.name.endsWith('-part')).map((k) => k.name.slice(0, -'-part'.length))
     .filter((p) => Object.keys(STEPS).every((s) => names.has(`${p}-${s}`)))
-    .map((p) => ({ prefix: p, title: sd.skills.find((k) => k.name === p)?.title || p }));
+    .map((p) => ({ prefix: p, title: skTitle(sd.skills.find((k) => k.name === p)) || p }));
 }
 
 /** Why a skill can't be used for a step, in one phrase (server/layers.js and skills.js compose). */
@@ -599,7 +603,7 @@ function stepRows(m) {
     const choices = stepChoices(slot, steps[slot]);
     const missing = choices.some((k) => k.name === steps[slot]) ? '' : opt(steps[slot], tr('step_missing', { name: steps[slot] }), steps[slot]);
     const legacy = sd.skills.find((k) => k.name === steps[slot])?.layer === 'legacy' ? `<span class="help">${esc(tr('step_legacy'))}</span>` : '';
-    return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, k.title, steps[slot])).join('')}</select>${legacy}</span></div>`;
+    return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, skTitle(k), steps[slot])).join('')}</select>${legacy}</span></div>`;
   }).join('');
   return `<h4>${esc(tr('f_steps'))}</h4><p class="help">${esc(tr('steps_help'))}</p>
     ${row(tr('f_style'), `<select data-mstyle>${style ? '' : opt('', tr('style_mixed'), '')}${list.map((s) => opt(s.prefix, s.title, style)).join('')}</select>`)}${rows}`;
@@ -627,15 +631,15 @@ function connectionsPane() {
 }
 
 /**
- * The skills: where your own skills are (the app's data folder, Claude Code or Hermes Agent), the
- * docket-notebooks plugin for Claude Code, buttons that install the app's skills into OpenCode and Hermes
- * for use there, and each skill opened read-only with its files and a copy to customise. Its folder and why
+ * The skills: where your own skills are (the workspace's skills folder, Claude Code's or the Agent Skills folder),
+ * each with where it was read from, the docket-notebooks plugin for Claude Code, installing the app's skills into
+ * the Agent Skills folder, and each skill opened read-only with its files and a copy to customise. Its folder and why
  * a copy was passed over are shown only when they apply.
  */
 function skillsPane() {
   const sp = sd.skillPlaces || { where: 'app', places: {} };
   const placeName = (p) => tr(`sk_place_${p}`);
-  const options = ['app', 'claude', 'opencode', 'hermes'].map((p) => {
+  const options = ['app', 'claude', 'agents'].map((p) => {
     const here = p === 'app' || sp.places[p]?.available;
     return `<option value="${p}"${sp.where === p ? ' selected' : ''}${here ? '' : ' disabled'}>${esc(here ? placeName(p) : tr('sk_notHere', { place: placeName(p) }))}</option>`;
   }).join('');
@@ -645,7 +649,9 @@ function skillsPane() {
   // Grouped by layer: steps first (what a method picks), then modules and function skills, then skills of before the layers.
   const rows = LAYER_ORDER.map((layer) => {
     const of = sd.skills.filter((k) => k.layer === layer);
-    return of.length ? `<h5 class="sk-layer">${esc(tr(`layer_${layer}`))}</h5><div class="mlist">${of.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>` : '';
+    // A skill read from somewhere other than the app says where
+    const from = (k) => (k.from && k.from !== 'app' ? ` <span class="sk-from">${esc(tr(`sk_from_${k.from}`))}</span>` : '');
+    return of.length ? `<h5 class="sk-layer">${esc(tr(`layer_${layer}`))}</h5><div class="mlist">${of.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(skTitle(k))}${from(k)}</b><span>${esc(skDesc(k))}</span></button>`).join('')}</div>` : '';
   }).join('');
   const k = sd.skills.find((x) => x.name === sel);
   const files = sd.skillFiles?.[sel];
@@ -654,7 +660,7 @@ function skillsPane() {
   const copy = k ? `<div class="form-row"><label>${esc(tr('sk_copy'))}</label><span class="stack"><span class="inline"><input data-sk-copy-name value="${esc(sd.copyName || '')}" placeholder="${esc(tr('sk_copy_name'))}" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-sk-copy="${esc(k.name)}">${esc(tr('sk_copy_btn'))}</button></span><span class="help">${esc(tr('sk_copy_help', { dir: sp.own || '' }))}</span></span></div>` : '';
   const list = files ? [['SKILL.md', files.system], ...(files.prompt != null ? [['prompt.md', files.prompt]] : []), ...Object.entries(files.prompts || {}).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
   const shape = k && k.layer !== 'legacy' ? `<dt>${esc(tr('sk_layer'))}</dt><dd>${esc(tr(`layer1_${k.layer}`))}</dd><dt>${esc(tr('sk_io'))}</dt><dd class="mono">${esc(`${k.input} → ${k.output}`)}</dd>${k.uses.length ? `<dt>${esc(tr('sk_uses'))}</dt><dd class="mono">${esc(k.uses.join(', '))}</dd>` : ''}` : '';
-  const detail = k ? `<h4>${esc(k.title)}</h4>
+  const detail = k ? `<h4>${esc(skTitle(k))}</h4>
     <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${shape}${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
     ${k.layer === 'legacy' ? `<p class="help">${esc(tr('sk_legacy_help'))}</p>` : ''}
     ${problem}${copy}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
@@ -679,21 +685,28 @@ async function loadPlugin(fresh) {
   if (route().view === 'settings' && route().pane === 'skills') renderSettings('skills');
 }
 
-/** Installing the app's skills into OpenCode and Hermes, for use there: one button each, and where each skill stands. */
+/** Installing the app's skills into the Agent Skills folder, like a plugin: one button, and where each skill stands. */
 function installPart() {
-  const parts = ['opencode', 'hermes'].map((t) => {
-    const it = sd.installs?.[t];
-    const name = tr(`sk_agent_${t}`);
-    if (!it?.available) return `<div class="form-row"><label>${esc(name)}</label><span class="help">${esc(tr('sk_inst_notHere'))}</span></div>`;
-    const count = (s) => it.skills.filter((x) => x.state === s).length;
-    const states = ['current', 'new_version', 'missing', 'edited'].filter((s) => count(s)).map((s) => tr(`sk_inst_${s}`, { n: count(s) })).join(' · ');
-    const edited = it.skills.filter((x) => x.state === 'edited').map((x) => `<span class="inline"><span class="mono">${esc(x.name)}</span><button class="btn" type="button" data-sk-install-as="${esc(t)}" data-name="${esc(x.name)}">${esc(tr('sk_inst_as'))}</button></span>`).join('');
-    const needed = count('missing') + count('new_version') > 0;
-    return `<div class="form-row top"><label>${esc(name)}</label><span class="stack">
-      <span class="inline"><button class="btn" type="button" data-sk-install="${esc(t)}"${needed ? '' : ' disabled'}>${esc(tr('sk_inst_btn', { agent: name }))}</button><span class="help mono">${esc(it.dir)}</span></span>
+  const it = sd.installs?.agents;
+  if (!it) return '';
+  const count = (st) => it.skills.filter((x) => x.state === st).length;
+  const states = ['current', 'new_version', 'missing', 'edited'].filter((st) => count(st)).map((st) => tr(`sk_inst_${st}`, { n: count(st) })).join(' · ');
+  const edited = it.skills.filter((x) => x.state === 'edited').map((x) => `<span class="inline"><span class="mono">${esc(x.name)}</span><button class="btn" type="button" data-sk-install-as="agents" data-name="${esc(x.name)}">${esc(tr('sk_inst_as'))}</button></span>`).join('');
+  const needed = count('missing') + count('new_version') > 0;
+  return `<h4>${esc(tr('sk_inst'))}</h4><p class="help">${esc(tr('sk_inst_help'))}</p>${sd.installNote ? `<p class="help">${esc(sd.installNote)}</p>` : ''}
+    <div class="form-row top"><label>${esc(tr('sk_place_agents'))}</label><span class="stack">
+      <span class="inline"><button class="btn" type="button" data-sk-install="agents"${needed ? '' : ' disabled'}>${esc(tr('sk_inst_btn'))}</button><span class="help mono">${esc(it.dir)}</span></span>
       <span class="help">${esc(states)}</span>${edited ? `<span class="help">${esc(tr('sk_inst_editedHelp'))}</span>${edited}` : ''}</span></div>`;
-  }).join('');
-  return `<h4>${esc(tr('sk_inst'))}</h4><p class="help">${esc(tr('sk_inst_help'))}</p>${sd.installNote ? `<p class="help">${esc(sd.installNote)}</p>` : ''}${parts}`;
+}
+
+/** Installs into the Agent Skills folder, or one skill there under a new name; then reads the skills again. */
+async function installCall(url, body) {
+  const r = await api(url, { method: 'POST', body });
+  sd.installNote = !r.ok ? tr('sk_failed') : r.data.as ? tr('sk_installedAs', { name: r.data.as })
+    : [['installed', 'sk_installed'], ['updated', 'sk_updated'], ['kept', 'sk_kept']].filter(([f]) => r.data[f]?.length).map(([f, key]) => tr(key, { n: r.data[f].length })).join(' ');
+  if (r.ok) { sd.installs = r.data.installs; if (r.data.skillPlaces) sd.skillPlaces = r.data.skillPlaces; }
+  sd.skillFiles = {};
+  renderSettings('skills');
 }
 
 /** Changes where skills are read from, or copies a skill to customise; then reads the skills again. */
@@ -705,15 +718,6 @@ async function skillsCall(url, method, body) {
   if (r.ok && r.data.skills) sd.skills = r.data.skills;
   if (r.ok && r.data.name) { sd.sel.skill = r.data.name; sd.copyName = ''; }
   sd.skillFiles = {};
-  renderSettings('skills');
-}
-
-/** Installs into OpenCode or Hermes, or one skill there under a new name. */
-async function installCall(url, body) {
-  const r = await api(url, { method: 'POST', body });
-  sd.installNote = !r.ok ? tr('sk_failed') : r.data.as ? tr('sk_installedAs', { name: r.data.as })
-    : [['installed', 'sk_installed'], ['updated', 'sk_updated'], ['kept', 'sk_kept']].filter(([f]) => r.data[f]?.length).map(([f, key]) => tr(key, { n: r.data[f].length })).join(' ');
-  if (r.ok) sd.installs = r.data.installs;
   renderSettings('skills');
 }
 

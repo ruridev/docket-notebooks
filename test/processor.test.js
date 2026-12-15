@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Books } from '../server/books.js';
 import { Work } from '../server/work.js';
-import { Skills } from '../server/skills.js';
+import { Skills, filesAs } from '../server/skills.js';
 import { Processor, MAX_TRIES, newTurns } from '../server/processor.js';
 import { Runs } from '../server/runs.js';
 import { ProviderError } from '../server/providers/error.js';
@@ -541,12 +541,16 @@ test('the provider is told which skill writes the notes and where it was read fr
   const skillsSeen = [];
   const fake = createFake();
   const provider = { ...fake, async call(c) { skillsSeen.push(`${c.skill.name}@${c.skill.from}:${fs.existsSync(path.join(c.skill.dir, 'SKILL.md'))}`); return fake.call(c); } };
-  const hermes = tmp('hermes');
-  const inHermes = new Skills({ appDir: path.join(ROOT, 'skills'), places: { hermes }, where: () => 'hermes' });
-  inHermes.install('hermes');
-  await runAll(await setup({ provider, skillsOpts: { places: { hermes }, where: () => 'hermes' } }));
+  // Claude Code's skills folder with a copy of every app skill, picked as the place skills are read from
+  const claude = tmp('claude');
+  for (const name of fs.readdirSync(path.join(ROOT, 'skills'))) {
+    const dest = path.join(claude, 'skills', `docket-notebooks-${name}`);
+    fs.mkdirSync(dest, { recursive: true });
+    for (const [f, t] of Object.entries(filesAs(path.join(ROOT, 'skills', name), `docket-notebooks-${name}`, null, { app: true }))) fs.writeFileSync(path.join(dest, f), t);
+  }
+  await runAll(await setup({ provider, skillsOpts: { places: { claude }, where: () => 'claude' } }));
   const seenSteps = ['docket-notebooks-study-notes-part', 'docket-notebooks-study-notes-book'];
-  assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@hermes:true`));
+  assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@claude:true`));
   skillsSeen.length = 0;
   await runAll(await setup({ provider }));
   assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@app:true`));

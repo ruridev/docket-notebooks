@@ -4,6 +4,10 @@ description: Study notes, the step for a part from its pieces or sub-parts: the 
 disable-model-invocation: true
 metadata:
   title: Study notes (a part from its pieces or sub-parts)
+  title-ko: "공부 노트 (부분 잇기)"
+  title-ja: "学習ノート（部分をまとめる）"
+  description-ko: "공부 노트의 ‘부분 잇기’ 단계: 조각의 노트나 하위 부분의 요약을 이어서 한 부분을 정리해요."
+  description-ja: "学習ノートの「部分をまとめる」の段階: 断片のノートや下位の部分の要約をつなげて、一つの部分をまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-inputs
   docket-notebooks-output: notes

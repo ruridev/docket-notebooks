@@ -4,6 +4,10 @@ description: Key points, the step for a part from its pieces or sub-parts: the n
 disable-model-invocation: true
 metadata:
   title: Key points (a part from its pieces or sub-parts)
+  title-ko: "핵심 정리 (부분 잇기)"
+  title-ja: "要点（部分をまとめる）"
+  description-ko: "핵심 정리의 ‘부분 잇기’ 단계: 조각의 노트나 하위 부분의 요약을 이어서 한 부분을 정리해요."
+  description-ja: "要点の「部分をまとめる」の段階: 断片のノートや下位の部分の要約をつなげて、一つの部分をまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-inputs
   docket-notebooks-output: notes

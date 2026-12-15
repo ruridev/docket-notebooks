@@ -4,6 +4,10 @@ description: Short overview, the step for a part from its pieces or sub-parts: t
 disable-model-invocation: true
 metadata:
   title: Short overview (a part from its pieces or sub-parts)
+  title-ko: "짧은 개요 (부분 잇기)"
+  title-ja: "短い概要（部分をまとめる）"
+  description-ko: "짧은 개요의 ‘부분 잇기’ 단계: 조각의 노트나 하위 부분의 요약을 이어서 한 부분을 정리해요."
+  description-ja: "短い概要の「部分をまとめる」の段階: 断片のノートや下位の部分の要約をつなげて、一つの部分をまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-inputs
   docket-notebooks-output: outline

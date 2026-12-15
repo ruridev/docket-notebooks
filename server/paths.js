@@ -18,17 +18,10 @@ export function portFromArgs(argv = process.argv) {
   return Number.isInteger(v) && v > 0 && v < 65536 ? v : 4630;
 }
 
-/**
- * The agents' own folders: Claude Code's (~/.claude), the Hermes Agent home, and OpenCode's config folder
- * (~/.config/opencode, where its skills folder is).
- */
-export function agentHomes(env = process.env, platform = process.platform) {
-  const home = os.homedir();
-  const hermes = env.DOCKET_NOTEBOOKS_HERMES_HOME || env.HERMES_HOME
-    || (platform === 'win32' ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'hermes') : path.join(home, '.hermes'));
+/** The folders skills/ folders are in: Claude Code's (~/.claude) and the Agent Skills one many agents share (~/.agents). */
+export function agentHomes(env = process.env) {
   return {
-    claude: path.resolve(env.DOCKET_NOTEBOOKS_CLAUDE_DIR || env.CLAUDE_CONFIG_DIR || path.join(home, '.claude')),
-    hermes: path.resolve(hermes),
-    opencode: path.resolve(env.DOCKET_NOTEBOOKS_OPENCODE_CONFIG || path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode')),
+    claude: path.resolve(env.DOCKET_NOTEBOOKS_CLAUDE_DIR || env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')),
+    agents: path.resolve(env.DOCKET_NOTEBOOKS_AGENTS_DIR || path.join(os.homedir(), '.agents')),
   };
 }

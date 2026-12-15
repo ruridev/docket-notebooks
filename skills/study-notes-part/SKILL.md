@@ -4,6 +4,10 @@ description: Study notes, the step for a part from its text: the notes of one pa
 disable-model-invocation: true
 metadata:
   title: Study notes (a part from its text)
+  title-ko: "공부 노트 (부분을 본문에서)"
+  title-ja: "学習ノート（部分を本文から）"
+  description-ko: "공부 노트의 ‘부분을 본문에서’ 단계: 책의 한 부분을 그 본문으로 정리해요."
+  description-ja: "学習ノートの「部分を本文から」の段階: 本の一つの部分を、その本文からまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-text
   docket-notebooks-output: notes

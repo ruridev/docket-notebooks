@@ -4,6 +4,10 @@ description: A few paragraphs and the main points of each part, to skim a book o
 disable-model-invocation: true
 metadata:
   title: Short overview
+  title-ko: "짧은 개요"
+  title-ja: "短い概要"
+  description-ko: "책을 훑어보거나 무엇을 읽을지 정할 수 있게, 몇 문단과 부분별 핵심을 써요."
+  description-ja: "本をざっと見たり、何を読むか決めたりできるよう、数段落と部分ごとの要点を書きます。"
   docket-notebooks-layer: function
   docket-notebooks-input: material
   docket-notebooks-output: outline

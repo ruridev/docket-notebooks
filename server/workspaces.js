@@ -4,8 +4,8 @@
 // data/workspaces.json        the list: { list: [{ id, name }] }
 // data/app.json               PC-wide settings: the memory check (one PC, one memory)
 // data/workspaces/<id>/       settings.json, books/, skills/, runs/
-// data/auth.json, data/claude-cwd/, data/skills-installed.json stay where they are: the account, Claude Code's
-// working folder and what was installed into OpenCode and Hermes are the PC's.
+// data/auth.json, data/claude-cwd/ and data/skills-installed.json stay where they are: the account, Claude Code's
+// working folder and what was installed into the Agent Skills folder are the PC's.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

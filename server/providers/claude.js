@@ -7,7 +7,7 @@
 //     instructions of the skills the step uses, then the step's prompt), so the record shows which skill wrote it. One of the app's skills is called from the docket-notebooks plugin
 //     (/docket-notebooks:<name>) when the user has installed it and its copy says the same as the app's. A skill
 //     read from Claude Code's skills folder is called there; any other (the app's without the plugin,
-//     data/skills, Hermes') has its SKILL.md copied into the folder's .claude/skills first. A skill of the same
+//     the workspace's skills/) has its SKILL.md copied into the folder's .claude/skills first. A skill of the same
 //     name in the user's folder would win over that copy.
 //   - A call without a skill (reading a contents page) sends its instructions as the system prompt, from a
 //     file (command lines are limited to 32,767 characters on Windows), with slash commands off.

@@ -18,19 +18,20 @@
 // and the app knows it as docket-notebooks-key-points, the name its copies get in other agents. The app's
 // skills name the skills they use the same way, without the prefix; copies outside the plugin get the prefix.
 //
-// A skill is looked up in the agent environment chosen in the settings (Claude Code, OpenCode or Hermes Agent),
-// then in data/skills, then in the app's skills/. A copy in the environment that can't be used is
-// passed over with the reason kept, so the settings page can say why; so is a copy the app installed
-// there earlier that nobody has edited since, so it never stands in for a newer skill of the app's.
+// A skill is looked up in the skills folder chosen in the settings (Claude Code's, or the Agent Skills folder
+// ~/.agents/skills that Codex, OpenCode and other agents share), then in the workspace's skills/, then in the
+// app's skills/. A copy there that can't be used is passed over with the reason kept, so the settings page can
+// say why; so is a copy the app installed there earlier that nobody has edited since, so it never stands in for
+// a newer skill of the app's.
 //
-// The app never writes into an agent's skills folder on its own. On a button it copies a skill under a
-// new name to change it ("copy to customise"), or installs its skills into OpenCode or Hermes Agent for the
-// user's own use there; a copy the user has changed is never written over.
+// The app never writes into a skills folder on its own. On a button it copies a skill under a new name to change
+// it ("copy to customise"), or installs its skills into the Agent Skills folder as docket-notebooks-<name>, like a
+// plugin; a copy the user has changed is never written over.
 //
 // What a step writes with has a version: hashes of what the skills it uses say (and their outputs), of its
 // prompt.md and of its own SKILL.md. For a step that uses one function skill they are the hashes the whole
-// skill had before the layers, so notes written then keep their version. Skills edited in Claude Code or by
-// Hermes get no version numbers, so the notes they wrote are compared by content.
+// skill had before the layers, so notes written then keep their version. Skills edited in Claude Code get no
+// version numbers, so the notes they wrote are compared by content.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,18 +40,20 @@ import { INPUTS, LAYERS, SLOTS, slotProblem } from './layers.js';
 import { readJson, writeJson } from './store.js';
 
 export const LEVELS = ['section', 'chunk', 'combine', 'book'];
-export const PLACES = ['app', 'claude', 'opencode', 'hermes'];
-// Agents the app's skills can be installed into, for the user's own use there.
-export const TARGETS = ['opencode', 'hermes'];
+export const PLACES = ['app', 'claude', 'agents'];
+// Where the app's skills can be installed: the Agent Skills folder
+export const TARGETS = ['agents'];
 /** The prefix of the app's skills' names outside the plugin. */
 export const APP_PREFIX = 'docket-notebooks-';
 // The files a skill folder may have, in the order a folder's hash takes them (prompt.md came with the layers).
 const FILES = ['SKILL.md', ...LEVELS.map((l) => `${l}.md`), 'register.json', 'prompt.md'];
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_FILE = 256 * 1024;
-// Hermes keeps skills in category folders; the app's go in one of its own.
-const HERMES_CATEGORY = 'docket-notebooks';
 const USES = 'docket-notebooks-uses';
+
+// Languages a skill's metadata may give its title and description in, besides the English of title and description
+const UI_LANGS = ['ko', 'ja'];
+const localized = (extra, key) => Object.fromEntries(UI_LANGS.filter((l) => typeof extra?.[`${key}-${l}`] === 'string' && extra[`${key}-${l}`]).map((l) => [l, extra[`${key}-${l}`]]));
 
 const unquote = (v) => v.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
 
@@ -104,11 +107,17 @@ export function folderHash(dir) {
   return files['SKILL.md'] === undefined ? null : filesHash(files);
 }
 
-/** SKILL.md with another name (and, when given, another title): agents want the name to be the folder's. */
-export function renamed(text, name, title = null) {
+/**
+ * SKILL.md with another name: agents want the name to be the folder's. suffix, when given, is added to the title and
+ * to its translations (title-<lang>), so a copy shows apart from the skill it was copied from in every language.
+ */
+export function renamed(text, name, suffix = null) {
   let t = String(text).replace(/^(---\r?\n[\s\S]*?^)name:[^\r\n]*/m, `$1name: ${name}`);
-  if (title) t = t.replace(/^(---\r?\n[\s\S]*?^\s+)title:[^\r\n]*/m, `$1title: ${title}`);
-  return t;
+  if (!suffix) return t;
+  const end = /\r?\n---\r?\n/.exec(t);
+  const head = end ? t.slice(0, end.index) : t;
+  const withSuffix = head.replace(/^(\s+title(?:-[a-z]{2})?:[ \t]*)("?)([^\r\n]*?)\2[ \t]*$/gm, (_, key, q, v) => `${key}${q}${v}${suffix}${q}`);
+  return withSuffix + t.slice(head.length);
 }
 
 /** SKILL.md of one of the app's skills as a copy outside the plugin has it: the skills it uses by their prefixed names. */
@@ -121,10 +130,10 @@ export function withAppNames(text) {
  * A skill folder's files, its SKILL.md named name: { file: text }. A missing SKILL.md throws.
  * app: the folder is one of the app's, so the skills it uses get their prefixed names.
  */
-export function filesAs(dir, name, title = null, { app = false } = {}) {
+export function filesAs(dir, name, suffix = null, { app = false } = {}) {
   const out = present(dir);
   if (out['SKILL.md'] === undefined) throw new Error('SKILL.md');
-  out['SKILL.md'] = renamed(out['SKILL.md'], name, title);
+  out['SKILL.md'] = renamed(out['SKILL.md'], name, suffix);
   if (app) out['SKILL.md'] = withAppNames(out['SKILL.md']);
   return out;
 }
@@ -169,6 +178,9 @@ export function readSkill(dir, from, name = path.basename(dir)) {
     ...(from === 'app' && { plugin: path.basename(dir) }),
     title: extra.title || name,
     description: meta.description || '',
+    // The title and description in the page's languages (metadata title-<lang>, description-<lang>), where given
+    titles: localized(extra, 'title'),
+    descriptions: localized(extra, 'description'),
     ...(Number.isInteger(maxOut) && maxOut > 0 && { maxOutputTokens: maxOut }),
     maxRaw,
     system: body,
@@ -201,9 +213,9 @@ export function readSkill(dir, from, name = path.basename(dir)) {
 
 export class Skills {
   /**
-   * appDir: the app's skills/, dataDir: the workspace's skills/, places: { claude, hermes, opencode } with each agent's
-   * home folder (~/.claude, the Hermes home, OpenCode's config folder), where(): the place chosen in the
-   * settings, installedFile: what the app put into each agent, to know an untouched copy.
+   * appDir: the app's skills/, dataDir: the workspace's skills/, places: { claude, agents } with the folder each
+   * skills/ folder is in (~/.claude, ~/.agents), where(): the place chosen in the settings, installedFile: what the
+   * app installed, to know a copy nobody has edited.
    */
   constructor({ appDir, dataDir, places = {}, where = () => 'app', installedFile = null }) {
     Object.assign(this, { appDir, dataDir, places, where, installedFile });
@@ -217,24 +229,13 @@ export class Skills {
   /** Whether an agent is on this PC (its home folder is there). */
   available(place) { return Boolean(this.places[place]) && isDir(this.places[place]); }
 
-  /** The folder the app's skills are installed into, in an agent. */
-  installRoot(target) {
-    const root = this.root(target);
-    return root && target === 'hermes' ? path.join(root, HERMES_CATEGORY) : root;
-  }
+  /** Whether the app's skills can be installed there (its skills/ folder is made when it isn't there yet). */
+  canInstall(target) { return TARGETS.includes(target) && Boolean(this.places[target]); }
 
-  /** A skill's folder in an agent: { dir }, { problem } or null when it has none by that name. */
+  /** A skill's folder in an agent: { dir } or null when it has none by that name. */
   find(place, name) {
     const root = this.root(place);
-    if (!root) return null;
-    if (place !== 'hermes') return isDir(path.join(root, name)) ? { dir: path.join(root, name) } : null;
-    // Hermes: <skills>/<name> or <skills>/<category>/<name>; two of them is a name Hermes refuses too.
-    const found = [path.join(root, name), ...subdirs(root).map((c) => path.join(root, c, name))].filter((d) => exists(path.join(d, 'SKILL.md')));
-    if (found.length > 1) return { problem: { code: 'ambiguous' } };
-    if (found.length) return { dir: found[0] };
-    const archive = path.join(root, '.archive');
-    if (isDir(path.join(archive, name)) || subdirs(archive).some((c) => isDir(path.join(archive, c, name)))) return { problem: { code: 'archived' } };
-    return null;
+    return root && isDir(path.join(root, name)) ? { dir: path.join(root, name) } : null;
   }
 
   /** The app's skill folder for a name the app knows it by (docket-notebooks-<folder>), or null. */
@@ -244,7 +245,7 @@ export class Skills {
     return isDir(dir) ? dir : null;
   }
 
-  /** Whether a copy in an agent is one the app installed and nobody has edited since. */
+  /** Whether a copy is one the app installed and nobody has edited since. */
   untouched(place, name, dir) {
     const was = this.installed()[place]?.[name];
     return Boolean(was) && folderHash(dir) === was;
@@ -257,12 +258,11 @@ export class Skills {
     let problem = null;
     if (place !== 'app') {
       const f = this.find(place, name);
-      if (f?.dir && this.appDirOf(name) && this.untouched(place, name, f.dir)) {
-        // The app's own skill as it was installed: the app's skill as it is now is used instead.
-      } else {
+      // The app's own skill as it was installed is not used: the app's skill as it is now is
+      if (!(f?.dir && this.appDirOf(name) && this.untouched(place, name, f.dir))) {
         const r = f?.dir ? readSkill(f.dir, place) : null;
         if (r?.skill) return r.skill;
-        problem = r?.problem || f?.problem || null;
+        problem = r?.problem || null;
       }
     }
     const data = this.dataDir && isDir(path.join(this.dataDir, name)) ? readSkill(path.join(this.dataDir, name), 'data') : null;
@@ -279,8 +279,7 @@ export class Skills {
     const place = this.where();
     const root = place !== 'app' && this.root(place);
     if (root) {
-      const dirs = place !== 'hermes' ? subdirs(root).map((n) => path.join(root, n))
-        : [...subdirs(root).map((n) => path.join(root, n)), ...subdirs(root).flatMap((c) => subdirs(path.join(root, c)).map((n) => path.join(root, c, n)))];
+      const dirs = subdirs(root).map((n) => path.join(root, n));
       // Only folders written as summary skills (a layer, or before the layers an output shape, in the metadata); others are for other work.
       for (const d of dirs) {
         try {
@@ -350,7 +349,7 @@ export class Skills {
   }
 
   /**
-   * Where each of the app's skills stands in an agent it can be installed into:
+   * Where each of the app's skills stands where it can be installed:
    *   missing      not there
    *   current      there as the app would install it now
    *   new_version  there as the app installed it, and the app's skill has changed since
@@ -362,24 +361,20 @@ export class Skills {
       const now = filesHash(filesAs(dir, name, null, { app: true }));
       const f = this.find(target, name);
       if (!f) return { name, state: 'missing' };
-      const own = f.dir && path.dirname(f.dir) === this.installRoot(target);
-      const has = own ? folderHash(f.dir) : null;
+      const has = folderHash(f.dir);
       const state = has === now ? 'current' : has && has === record[name] ? 'new_version' : 'edited';
       return { name, state };
     });
   }
 
   /**
-   * Installs the app's skills into OpenCode or Hermes, for the user's own use there: the missing ones,
-   * and new versions of copies nobody has edited. An edited copy is kept. Returns { installed, updated, kept }.
+   * Installs the app's skills as docket-notebooks-<name>, like a plugin: the missing ones, and new versions of copies
+   * nobody has edited. An edited copy is kept. Returns { installed, updated, kept }.
    */
   install(target) {
-    if (!TARGETS.includes(target) || !this.available(target)) throw new Error('target');
-    const into = this.installRoot(target);
+    if (!this.canInstall(target)) throw new Error('target');
+    const into = this.root(target);
     fs.mkdirSync(into, { recursive: true });
-    if (target === 'hermes' && !exists(path.join(into, 'DESCRIPTION.md'))) {
-      fs.writeFileSync(path.join(into, 'DESCRIPTION.md'), '---\ndescription: Summary skills of docket-notebooks, to write notes of a book part by part.\n---\n');
-    }
     const out = { installed: [], updated: [], kept: [] };
     const dirs = Object.fromEntries(this.appSkills().map((s) => [s.name, s.dir]));
     for (const { name, state } of this.installState(target)) {
@@ -404,10 +399,10 @@ export class Skills {
 
   /** Installs one of the app's skills under a new name (<name>-2, -3, ...) next to a copy someone edited. Returns the name. */
   installAs(target, name) {
-    if (!TARGETS.includes(target) || !this.available(target)) throw new Error('target');
+    if (!this.canInstall(target)) throw new Error('target');
     const dir = this.appDirOf(name);
     if (!dir) throw new Error('name');
-    const into = this.installRoot(target);
+    const into = this.root(target);
     let n = 2;
     while (this.find(target, `${name}-${n}`) || exists(path.join(into, `${name}-${n}`))) n += 1;
     const as = `${name}-${n}`;
@@ -416,11 +411,10 @@ export class Skills {
     return as;
   }
 
-  /** The folder the user's own skills go to: the chosen agent's skills folder, or data/skills. */
+  /** The folder the user's own skills go to: the chosen skills folder, else the workspace's skills/. */
   ownRoot() {
     const place = this.where();
-    if (place === 'app' || !this.available(place)) return this.dataDir;
-    return place === 'hermes' ? this.installRoot('hermes') : this.root(place);
+    return place === 'app' || !this.available(place) ? this.dataDir : this.root(place);
   }
 
   /**
@@ -436,7 +430,7 @@ export class Skills {
     const into = this.ownRoot();
     const dest = path.join(into, as);
     if (this.get(as) || exists(dest)) return { error: 'taken' };
-    writeSkill(filesAs(skill.dir, as, `${skill.title} (${as})`, { app: skill.from === 'app' }), dest);
+    writeSkill(filesAs(skill.dir, as, ` (${as})`, { app: skill.from === 'app' }), dest);
     return { name: as, dir: dest };
   }
 }

@@ -4,6 +4,10 @@ description: Short overview, the step for a piece of a long part: notes on one p
 disable-model-invocation: true
 metadata:
   title: Short overview (a piece of a long part)
+  title-ko: "짧은 개요 (긴 부분의 조각)"
+  title-ja: "短い概要（長い部分の断片）"
+  description-ko: "짧은 개요의 ‘긴 부분의 조각’ 단계: 한 번에 읽기에 너무 긴 부분의 한 조각을 정리해요. 나중 단계에서 이어 붙여요."
+  description-ja: "短い概要の「長い部分の断片」の段階: 一度に読むには長すぎる部分の一断片をまとめます。後の段階でつなげます。"
   docket-notebooks-layer: step
   docket-notebooks-input: piece-text
   docket-notebooks-output: notes

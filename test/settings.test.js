@@ -93,9 +93,14 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'opencode' }] } } })).status, 400);
 });
 
-test('where skills are read from is one of the app, Claude Code, OpenCode and Hermes', () => {
-  assert.equal(checkSettings({ skillsFrom: 'hermes' }).settings.skillsFrom, 'hermes');
-  assert.equal(checkSettings({ skillsFrom: 'opencode' }).settings.skillsFrom, 'opencode');
+test('where skills are read from is the app or Claude Code; OpenCode or Hermes saved earlier is read as the app', () => {
+  assert.equal(checkSettings({ skillsFrom: 'claude' }).settings.skillsFrom, 'claude');
+  for (const old of ['hermes', 'opencode']) {
+    assert.equal(checkSettings({ skillsFrom: old }).settings.skillsFrom, 'app');
+    const file = path.join(tmpDir('old-place'), 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ skillsFrom: old }));
+    assert.equal(new Settings(file).get().skillsFrom, 'app');
+  }
   assert.equal(checkSettings({ skillsFrom: '../x' }).settings.skillsFrom, 'app');
   assert.equal(checkSettings({}).settings.skillsFrom, 'app');
 });
@@ -149,31 +154,30 @@ test('a local LLM connection may name its run records folder, as a full path or 
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', runsDir: '/tmp/x' }] }).settings.connections[0].runsDir, undefined);
 });
 
-test('the settings page copies a skill to customise, and installs into OpenCode only when asked', async () => {
+test('the settings page installs the app’s skills into the Agent Skills folder when asked, and copies a skill to customise', async () => {
   const claude = tmpDir('claude');
-  const opencode = tmpDir('opencode');
-  const app = await startServer({ env: { DOCKET_NOTEBOOKS_CLAUDE_DIR: claude, DOCKET_NOTEBOOKS_OPENCODE_CONFIG: opencode } });
+  const agents = path.join(tmpDir('home'), '.agents'); // not there yet: installing makes it
+  const app = await startServer({ env: { DOCKET_NOTEBOOKS_CLAUDE_DIR: claude, DOCKET_NOTEBOOKS_AGENTS_DIR: agents } });
   try {
     const got = (await app.call('/api/settings')).data;
     assert.equal(got.skillPlaces.where, 'app');
-    assert.deepEqual([got.skillPlaces.places.claude.available, got.skillPlaces.places.hermes.available], [true, false]);
+    assert.deepEqual([got.skillPlaces.places.claude.available, got.skillPlaces.places.agents.available], [true, false]);
     const all = got.skills.length;
-    assert.deepEqual([got.installs.opencode.available, got.installs.opencode.skills.length, got.installs.opencode.skills.every((s) => s.state === 'missing'), got.installs.hermes.available], [true, all, true, false]);
-    assert.ok(!fs.existsSync(path.join(opencode, 'skills')));
-    assert.ok(!fs.existsSync(path.join(claude, 'skills')));
-    assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'hermes' } })).status, 400);
-    assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'hermes' } })).status, 400);
+    assert.deepEqual([got.installs.agents.skills.length, got.installs.agents.skills.every((s) => s.state === 'missing')], [all, true]);
+    assert.ok(!fs.existsSync(agents), 'nothing is written until asked');
+    for (const place of ['hermes', 'opencode', 'agents']) assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place } })).status, 400, place);
     assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'claude' } })).status, 400);
-    const put = (await app.call('/api/skills/install', { method: 'POST', body: { target: 'opencode' } })).data;
-    assert.deepEqual([put.installed.length, put.installs.opencode.skills.every((s) => s.state === 'current')], [all, true]);
-    assert.ok(fs.existsSync(path.join(opencode, 'skills', 'docket-notebooks-study-notes', 'SKILL.md')));
-    assert.equal((await app.call('/api/skills/install-as', { method: 'POST', body: { target: 'opencode', name: 'docket-notebooks-study-notes' } })).status, 409);
+    const put = (await app.call('/api/skills/install', { method: 'POST', body: { target: 'agents' } })).data;
+    assert.deepEqual([put.installed.length, put.installs.agents.skills.every((s) => s.state === 'current'), put.skillPlaces.places.agents.available], [all, true, true]);
+    assert.ok(fs.existsSync(path.join(agents, 'skills', 'docket-notebooks-study-notes', 'SKILL.md')));
+    assert.equal((await app.call('/api/skills/install-as', { method: 'POST', body: { target: 'agents', name: 'docket-notebooks-study-notes' } })).status, 409);
 
-    // OpenCode as the place skills are read from: the installed copy, once edited, is the one summaries use.
-    assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'opencode' } })).data.skillPlaces.where, 'opencode');
+    // The Agent Skills folder as the place skills are read from: the installed copy, once edited, is the one summaries use.
+    assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'agents' } })).data.skillPlaces.where, 'agents');
     assert.equal((await app.call('/api/skills/docket-notebooks-study-notes')).data.skill.dir, null);
-    fs.appendFileSync(path.join(opencode, 'skills', 'docket-notebooks-study-notes', 'SKILL.md'), '\nMy rule.');
+    fs.appendFileSync(path.join(agents, 'skills', 'docket-notebooks-study-notes', 'SKILL.md'), '\nMy rule.');
     assert.match((await app.call('/api/skills/docket-notebooks-study-notes')).data.skill.dir, /skills\/docket-notebooks-study-notes$/);
+    assert.equal((await app.call('/api/settings')).data.skills.find((k) => k.name === 'docket-notebooks-study-notes').from, 'agents', 'the list says where it was read from');
 
     assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place: 'claude' } })).data.skillPlaces.own.endsWith(`${path.basename(claude)}/skills`), true);
     const copied = (await app.call('/api/skills/docket-notebooks-study-notes/copy', { method: 'POST', body: { as: 'my-notes' } })).data;

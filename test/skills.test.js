@@ -1,11 +1,11 @@
 // The skills that come with the app, how skill folders are read and looked up, how one is copied to be
-// changed, and how the app's are installed into OpenCode and Hermes.
+// changed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Skills, LEVELS, APP_PREFIX, parseFrontMatter, fill, hashOf, folderHash } from '../server/skills.js';
+import { Skills, LEVELS, APP_PREFIX, parseFrontMatter, fill, hashOf, folderHash, filesAs } from '../server/skills.js';
 import { SLOTS, SLOT_NAMES } from '../server/layers.js';
 import { OUTPUTS } from '../server/outputs.js';
 import { ROOT } from './helpers.js';
@@ -83,6 +83,24 @@ test('the skills in the repository are written in English only', () => {
   }
 });
 
+test('every skill of the app has its title and description in the page’s other languages, for the settings page only', () => {
+  for (const k of bundled) {
+    for (const l of ['ko', 'ja']) {
+      assert.ok(k.titles[l] && k.descriptions[l], `${k.name} ${l}`);
+      assert.ok(!k.system.includes(k.titles[l]), 'not in what the model is sent');
+    }
+  }
+  assert.deepEqual(new Skills({ appDir: APP }).get('docket-notebooks-key-points-book').titles, { ko: '핵심 정리 (책 전체)', ja: '要点（本全体）' });
+});
+
+test('a copy to customise gets its name after its title in every language', () => {
+  const data = tmp('data');
+  const skills = new Skills({ appDir: APP, dataDir: data });
+  assert.equal(skills.copy('docket-notebooks-key-points-book', 'my-points').name, 'my-points');
+  const copy = skills.get('my-points');
+  assert.deepEqual([copy.title, copy.titles], ['Key points (the whole book) (my-points)', { ko: '핵심 정리 (책 전체) (my-points)', ja: '要点（本全体） (my-points)' }]);
+});
+
 test('front matter with one level of nesting, and places to fill', () => {
   assert.deepEqual(parseFrontMatter('---\nname: a # note\nmetadata:\n  title: "B c"\n  output: notes\nlast: z\n---\nbody'),
     { meta: { name: 'a', metadata: { title: 'B c', output: 'notes' }, last: 'z' }, body: 'body' });
@@ -143,17 +161,6 @@ test('a copy that can’t be used is passed over for the app’s skill, with the
   assert.equal(skills.get('docket-notebooks-term-notes').problem, undefined);
 });
 
-test('in Hermes a skill is found in any category; two of a name, or one in the archive, are said so', () => {
-  const hermes = tmp('hermes');
-  const skills = new Skills({ appDir: APP, places: { hermes }, where: () => 'hermes' });
-  writeSkill(path.join(hermes, 'skills', 'reading', STUDY), STUDY, { 'SKILL.md': `---\nname: ${STUDY}\nmetadata:\n  output: notes\n---\nFrom Hermes.` });
-  assert.deepEqual([skills.get(STUDY).from, skills.get(STUDY).system], ['hermes', 'From Hermes.']);
-  writeSkill(path.join(hermes, 'skills', 'other', STUDY), STUDY);
-  assert.deepEqual(skills.get(STUDY).problem, { code: 'ambiguous' });
-  writeSkill(path.join(hermes, 'skills', '.archive', 'reading', 'docket-notebooks-overview'), 'docket-notebooks-overview');
-  assert.deepEqual(skills.get('docket-notebooks-overview').problem, { code: 'archived' });
-});
-
 test('the list has the environment’s own summary skills, not its skills for other work', () => {
   const claude = tmp('claude');
   writeSkill(path.join(claude, 'skills', 'my-notes'), 'my-notes');
@@ -165,26 +172,17 @@ test('the list has the environment’s own summary skills, not its skills for ot
   assert.equal(names.length, bundled.length + 1);
 });
 
-test('a copy the app installed that nobody has edited does not stand in for the app’s skill; an edited one does', () => {
-  const hermes = tmp('hermes');
-  const installedFile = path.join(tmp('data'), 'installed.json');
-  const skills = new Skills({ appDir: APP, places: { hermes }, where: () => 'hermes', installedFile });
-  skills.install('hermes');
+test('with Claude Code picked, its skills folder is read first: a changed copy of the app’s skill and a skill of your own', () => {
+  const claude = tmp('claude');
+  const skills = new Skills({ appDir: APP, places: { claude }, where: () => 'claude' });
   assert.equal(skills.get(STUDY).from, 'app');
-  fs.appendFileSync(path.join(hermes, 'skills', 'docket-notebooks', STUDY, 'SKILL.md'), '\nMy rule.');
-  assert.deepEqual([skills.get(STUDY).from, /My rule\.$/.test(skills.get(STUDY).system)], ['hermes', true]);
-});
-
-test('with OpenCode picked, its skills folder is read first: an edited copy of the app’s skill and a skill of your own', () => {
-  const opencode = tmp('opencode');
-  const installedFile = path.join(tmp('data'), 'installed.json');
-  const skills = new Skills({ appDir: APP, places: { opencode }, where: () => 'opencode', installedFile });
-  skills.install('opencode');
-  assert.equal(skills.get(STUDY).from, 'app');
-  fs.appendFileSync(path.join(opencode, 'skills', STUDY, 'SKILL.md'), '\nMy rule.');
-  assert.deepEqual([skills.get(STUDY).from, /My rule\.$/.test(skills.get(STUDY).system)], ['opencode', true]);
-  writeSkill(path.join(opencode, 'skills', 'my-notes'), 'my-notes');
-  assert.equal(skills.list().find((s) => s.name === 'my-notes')?.from, 'opencode');
+  const copy = path.join(claude, 'skills', STUDY);
+  fs.mkdirSync(copy, { recursive: true });
+  for (const [f, t] of Object.entries(filesAs(skills.get(STUDY).dir, STUDY, null, { app: true }))) fs.writeFileSync(path.join(copy, f), t);
+  fs.appendFileSync(path.join(copy, 'SKILL.md'), '\nMy rule.');
+  assert.deepEqual([skills.get(STUDY).from, /My rule\.$/.test(skills.get(STUDY).system)], ['claude', true]);
+  writeSkill(path.join(claude, 'skills', 'my-notes'), 'my-notes');
+  assert.equal(skills.list().find((s) => s.name === 'my-notes')?.from, 'claude');
 });
 
 test('copy to customise writes a skill under a new name into the user’s own folder, and takes no name already there', () => {
@@ -210,59 +208,6 @@ test('copy to customise writes a skill under a new name into the user’s own fo
   assert.ok(!fs.readdirSync(path.join(claude, 'skills')).some((n) => n.startsWith('.')));
 });
 
-test('installing into OpenCode adds the missing skills under the app’s names, as OpenCode wants them named', () => {
-  const opencode = tmp('opencode');
-  const skills = new Skills({ appDir: APP, places: { opencode, hermes: path.join(opencode, 'not-here') }, installedFile: path.join(tmp('data'), 'installed.json') });
-  assert.equal(skills.available('hermes'), false);
-  assert.throws(() => skills.install('hermes'));
-  assert.throws(() => skills.install('claude'));
-  assert.ok(skills.installState('opencode').every((s) => s.state === 'missing'));
-  const r = skills.install('opencode');
-  // Every layer goes, so a step finds the skills it uses there.
-  assert.deepEqual([r.installed.length, r.updated, r.kept], [bundled.length, [], []]);
-  assert.deepEqual(fs.readdirSync(path.join(opencode, 'skills', STUDY)), ['SKILL.md']);
-  const dir = path.join(opencode, 'skills', 'docket-notebooks-term-notes-part');
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['SKILL.md', 'prompt.md', 'register.json']);
-  const meta = parseFrontMatter(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).meta;
-  assert.deepEqual([meta.name, meta.metadata['docket-notebooks-uses']], ['docket-notebooks-term-notes-part', 'docket-notebooks-term-notes']);
-  assert.equal(parseFrontMatter(fs.readFileSync(path.join(opencode, 'skills', 'docket-notebooks-term-notes', 'SKILL.md'), 'utf8')).meta.metadata['docket-notebooks-uses'], `${STUDY} docket-notebooks-explain-terms`);
-  assert.equal(fs.readFileSync(path.join(dir, 'prompt.md'), 'utf8'), fs.readFileSync(path.join(APP, 'term-notes-part', 'prompt.md'), 'utf8'));
-  assert.ok(skills.installState('opencode').every((s) => s.state === 'current'));
-  assert.deepEqual(skills.install('opencode'), { installed: [], updated: [], kept: [] });
-});
-
-test('a new version replaces only a copy nobody has edited; an edited copy is kept, and the app’s can go next to it', () => {
-  const app = tmp('app');
-  for (const n of ['overview-part', 'study-notes-part']) fs.cpSync(path.join(APP, n), path.join(app, n), { recursive: true });
-  const hermes = tmp('hermes');
-  const skills = new Skills({ appDir: app, places: { hermes }, installedFile: path.join(tmp('data'), 'installed.json') });
-  skills.install('hermes');
-  assert.ok(fs.existsSync(path.join(hermes, 'skills', 'docket-notebooks', 'DESCRIPTION.md')));
-  const copy = (n) => path.join(hermes, 'skills', 'docket-notebooks', n);
-  const [OV, ST] = ['docket-notebooks-overview-part', `${STUDY}-part`];
-  fs.appendFileSync(path.join(app, 'study-notes-part', 'prompt.md'), '\nOne more rule.');
-  fs.appendFileSync(path.join(app, 'overview-part', 'prompt.md'), '\nOne more rule.');
-  fs.appendFileSync(path.join(copy(OV), 'prompt.md'), '\nMy rule.');
-  assert.deepEqual(skills.installState('hermes'), [{ name: OV, state: 'edited' }, { name: ST, state: 'new_version' }]);
-  assert.deepEqual(skills.install('hermes'), { installed: [], updated: [ST], kept: [OV] });
-  assert.match(fs.readFileSync(path.join(copy(ST), 'prompt.md'), 'utf8'), /One more rule\.$/);
-  assert.match(fs.readFileSync(path.join(copy(OV), 'prompt.md'), 'utf8'), /My rule.$/);
-  assert.equal(skills.installAs('hermes', OV), `${OV}-2`);
-  assert.equal(parseFrontMatter(fs.readFileSync(path.join(copy(`${OV}-2`), 'SKILL.md'), 'utf8')).meta.name, `${OV}-2`);
-  assert.equal(skills.installAs('hermes', OV), `${OV}-3`);
-  assert.ok(!fs.readdirSync(copy('')).some((n) => n.startsWith('.')));
-});
-
-test('a skill by the app’s name elsewhere in Hermes counts as the user’s and is not installed over', () => {
-  const hermes = tmp('hermes');
-  writeSkill(path.join(hermes, 'skills', 'reading', STUDY), STUDY);
-  const skills = new Skills({ appDir: APP, places: { hermes } });
-  assert.equal(skills.installState('hermes').find((s) => s.name === STUDY).state, 'edited');
-  assert.deepEqual(skills.install('hermes').kept, [STUDY]);
-  assert.ok(!fs.existsSync(path.join(hermes, 'skills', 'docket-notebooks', STUDY)));
-  assert.ok(folderHash(path.join(hermes, 'skills', 'reading', STUDY)));
-});
-
 test('titles and quotations kept in the book\u2019s language do not count against the output language', async () => {
   const { inLanguage } = await import('../server/prompt.js');
   const notes = (text) => ({ lead: [text], sections: [], terms: [], closing: '' });
@@ -276,4 +221,37 @@ test('titles in single quotes and asides in parentheses do not count either', as
   const ko = '\uc774 \ubd80\ubd84\uc740 \ub808\uc774 \ub2ec\ub9ac\uc624\uc758 ';
   assert.equal(inLanguage('notes', notes(ko + "'Principles: Life and Work' (2017, Simon & Schuster)" + '\uc744 \ucc38\uace0\ud568.'), 'ko'), true);
   assert.equal(inLanguage('notes', notes("This part lists the books (27 of them) the author read, such as 'Principles'."), 'ko'), false);
+});
+
+test('installing into the Agent Skills folder adds the missing skills as docket-notebooks-<name>, like a plugin', () => {
+  const agents = tmp('agents');
+  const installedFile = path.join(tmp('data'), 'installed.json');
+  const skills = new Skills({ appDir: APP, places: { agents }, where: () => 'agents', installedFile });
+  const all = skills.appSkills().length;
+  assert.deepEqual(skills.install('agents'), { installed: skills.appSkills().map((s) => s.name), updated: [], kept: [] });
+  assert.equal(fs.readdirSync(path.join(agents, 'skills')).filter((n) => n.startsWith(APP_PREFIX)).length, all);
+  const md = fs.readFileSync(path.join(agents, 'skills', STUDY, 'SKILL.md'), 'utf8');
+  assert.match(md, new RegExp(`^---\\nname: ${STUDY}\\n`), 'named as the app names it');
+  // Untouched copies don't stand in for the app's skill; nothing to do a second time
+  assert.equal(skills.get(STUDY).from, 'app');
+  assert.deepEqual(skills.install('agents'), { installed: [], updated: [], kept: [] });
+  assert.ok(!skills.canInstall('claude'));
+});
+
+test('a new version replaces only a copy nobody has edited; an edited copy is kept, and the app’s can go next to it', () => {
+  const agents = tmp('agents');
+  const installedFile = path.join(tmp('data'), 'installed.json');
+  const app = tmp('app');
+  fs.cpSync(APP, app, { recursive: true });
+  const skills = new Skills({ appDir: app, places: { agents }, where: () => 'agents', installedFile });
+  skills.install('agents');
+  fs.appendFileSync(path.join(agents, 'skills', STUDY, 'SKILL.md'), '\nMine.');
+  fs.appendFileSync(path.join(app, 'key-points', 'SKILL.md'), '\nNewer.');
+  const states = Object.fromEntries(skills.installState('agents').map((s) => [s.name, s.state]));
+  assert.deepEqual([states[STUDY], states['docket-notebooks-key-points']], ['edited', 'new_version']);
+  assert.deepEqual(skills.install('agents'), { installed: [], updated: ['docket-notebooks-key-points'], kept: [STUDY] });
+  assert.match(fs.readFileSync(path.join(agents, 'skills', STUDY, 'SKILL.md'), 'utf8'), /Mine\.$/);
+  assert.equal(skills.get(STUDY).from, 'agents', 'the edited copy is the one used');
+  assert.equal(skills.installAs('agents', STUDY), `${STUDY}-2`);
+  assert.ok(fs.existsSync(path.join(agents, 'skills', `${STUDY}-2`, 'SKILL.md')));
 });

@@ -22,8 +22,8 @@ export async function startServer({ dataDir = tmpDir('data'), env = {} } = {}) {
   const port = await freePort();
   const proc = spawn(process.execPath, ['server/index.js', `--port=${port}`], {
     cwd: ROOT,
-    // Claude Code and Hermes homes that aren't there, unless a test makes them: never the real ones.
-    env: { ...process.env, DOCKET_NOTEBOOKS_DATA: dataDir, DOCKET_NOTEBOOKS_ROOTS: os.tmpdir(), DOCKET_NOTEBOOKS_CLAUDE_DIR: path.join(dataDir, 'no-claude'), DOCKET_NOTEBOOKS_HERMES_HOME: path.join(dataDir, 'no-hermes'), DOCKET_NOTEBOOKS_OPENCODE_CONFIG: path.join(dataDir, 'no-opencode'), ...env },
+    // Claude Code and Agent Skills folders that aren't there, unless a test makes them: never the real ones.
+    env: { ...process.env, DOCKET_NOTEBOOKS_DATA: dataDir, DOCKET_NOTEBOOKS_ROOTS: os.tmpdir(), DOCKET_NOTEBOOKS_CLAUDE_DIR: path.join(dataDir, 'no-claude'), DOCKET_NOTEBOOKS_AGENTS_DIR: path.join(dataDir, 'no-agents'), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';

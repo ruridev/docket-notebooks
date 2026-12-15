@@ -4,6 +4,10 @@ description: Key points, the step for a part from its text: the notes of one par
 disable-model-invocation: true
 metadata:
   title: Key points (a part from its text)
+  title-ko: "핵심 정리 (부분을 본문에서)"
+  title-ja: "要点（部分を本文から）"
+  description-ko: "핵심 정리의 ‘부분을 본문에서’ 단계: 책의 한 부분을 그 본문으로 정리해요."
+  description-ja: "要点の「部分を本文から」の段階: 本の一つの部分を、その本文からまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-text
   docket-notebooks-output: notes

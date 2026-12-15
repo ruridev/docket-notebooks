@@ -4,6 +4,10 @@ description: Study notes with terms explained, the step for a part from its text
 disable-model-invocation: true
 metadata:
   title: Study notes with terms explained (a part from its text)
+  title-ko: "용어 설명이 있는 공부 노트 (부분을 본문에서)"
+  title-ja: "用語解説つき学習ノート（部分を本文から）"
+  description-ko: "용어 설명이 있는 공부 노트의 ‘부분을 본문에서’ 단계: 책의 한 부분을 그 본문으로 정리해요."
+  description-ja: "用語解説つき学習ノートの「部分を本文から」の段階: 本の一つの部分を、その本文からまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-text
   docket-notebooks-output: notes

@@ -4,6 +4,10 @@ description: The main points of each part, one sentence each with one line of su
 disable-model-invocation: true
 metadata:
   title: Key points
+  title-ko: "핵심 정리"
+  title-ja: "要点"
+  description-ko: "복습용으로, 부분마다 핵심을 한 문장씩, 뒷받침하는 한 줄과 함께 정리해요."
+  description-ja: "復習用に、部分ごとの要点を一文ずつ、裏づけ一行とともにまとめます。"
   docket-notebooks-layer: function
   docket-notebooks-input: material
   docket-notebooks-output: notes

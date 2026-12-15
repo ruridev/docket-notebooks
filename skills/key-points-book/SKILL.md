@@ -4,6 +4,10 @@ description: Key points, the step for the whole book: the notes of the whole boo
 disable-model-invocation: true
 metadata:
   title: Key points (the whole book)
+  title-ko: "핵심 정리 (책 전체)"
+  title-ja: "要点（本全体）"
+  description-ko: "핵심 정리의 ‘책 전체’ 단계: 최상위 부분들의 요약으로 책 전체를 정리해요."
+  description-ja: "要点の「本全体」の段階: 最上位の部分の要約から、本全体をまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: book-inputs
   docket-notebooks-output: notes

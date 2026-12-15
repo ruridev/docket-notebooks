@@ -4,6 +4,10 @@ description: Short overview, the step for a part from its text: the notes of one
 disable-model-invocation: true
 metadata:
   title: Short overview (a part from its text)
+  title-ko: "짧은 개요 (부분을 본문에서)"
+  title-ja: "短い概要（部分を本文から）"
+  description-ko: "짧은 개요의 ‘부분을 본문에서’ 단계: 책의 한 부분을 그 본문으로 정리해요."
+  description-ja: "短い概要の「部分を本文から」の段階: 本の一つの部分を、その本文からまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: part-text
   docket-notebooks-output: outline

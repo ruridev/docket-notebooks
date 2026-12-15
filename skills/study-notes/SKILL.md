@@ -4,6 +4,10 @@ description: Detailed notes that save you reading the original, with the reasons
 disable-model-invocation: true
 metadata:
   title: Study notes
+  title-ko: "공부 노트"
+  title-ja: "学習ノート"
+  description-ko: "원문을 읽지 않아도 될 만큼 자세한 노트예요. 이유, 예, 한계를 남겨요."
+  description-ja: "原文を読まなくて済むほど詳しいノートです。理由・例・限界を残します。"
   docket-notebooks-layer: function
   docket-notebooks-input: material
   docket-notebooks-output: notes

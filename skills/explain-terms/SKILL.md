@@ -4,6 +4,10 @@ description: Explains every term and idea the text assumes, for a reader new to 
 disable-model-invocation: true
 metadata:
   title: Terms explained
+  title-ko: "용어 설명"
+  title-ja: "用語解説"
+  description-ko: "분야가 처음인 독자를 위해, 글이 전제하는 용어와 개념을 모두 설명해요. 처음 나오는 문장 안에서, 그리고 용어 목록에서요."
+  description-ja: "その分野が初めての読者のために、本文が前提とする用語や考え方をすべて説明します。最初に出てくる文の中と、用語一覧で。"
   docket-notebooks-layer: function
   docket-notebooks-input: material
   docket-notebooks-output: notes

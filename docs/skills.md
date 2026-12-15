@@ -53,18 +53,19 @@ Skills are [Agent Skills](https://agentskills.io) folders. In **Settings › Ski
 
 - **The app**: the workspace's `skills/` (`data/workspaces/<id>/skills/`).
 - **Claude Code**: `~/.claude/skills/<name>/` (under `CLAUDE_CONFIG_DIR` when it is set).
-- **OpenCode**: `~/.config/opencode/skills/<name>/` (under `XDG_CONFIG_HOME` when it is set).
-- **Hermes Agent**: `<Hermes home>/skills/`, in any category folder. The Hermes home is `HERMES_HOME`, or `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on macOS and Linux.
+- **Agent Skills folder**: `~/.agents/skills/<name>/`, the user skills folder that Codex, OpenCode and other agents share. It can be picked once it is there, for example after **Install** below.
 
-A skill is read from the picked place first, then from the workspace's `skills/`, then from the app. A copy that can't be used, for example because a file is missing or its front matter is wrong, is passed over for the app's skill, and the skill's page in the settings says why.
+A skill is read from the picked place first, then from the workspace's `skills/`, then from the app. A copy the app installed that nobody has changed since is passed over too, so a newer version of the app's skill is used. The list of skills marks each one read from somewhere other than the app. A copy that can't be used, for example because a file is missing or its front matter is wrong, is passed over for the app's skill, and the skill's page in the settings says why.
 
-`DOCKET_NOTEBOOKS_CLAUDE_DIR`, `DOCKET_NOTEBOOKS_HERMES_HOME` and `DOCKET_NOTEBOOKS_OPENCODE_CONFIG` (for `~/.config/opencode`) point the app at other folders.
+`DOCKET_NOTEBOOKS_CLAUDE_DIR` points the app at another Claude Code folder, and `DOCKET_NOTEBOOKS_AGENTS_DIR` at another folder than `~/.agents`.
 
-## Using the app's skills in OpenCode and Hermes
+## Installing the app's skills in the Agent Skills folder
 
-Press **Install in OpenCode** or **Install in Hermes Agent** in **Settings › Skills**, or run `npm run install-opencode-skills`. The skills are copied as `docket-notebooks-<name>` into `~/.config/opencode/skills/`, or a `docket-notebooks` category in Hermes' skills folder. Nothing is written there until you do, and the agents' settings files are never changed.
+Press **Install** under **Install in the Agent Skills folder** in **Settings › Skills**. The app's skills are copied into `~/.agents/skills/` as `docket-notebooks-<name>`, the names they call each other by there, so agents that read that folder can use them. Nothing is written there until you press it.
 
 When the app has a newer version of a skill and the installed copy is unchanged, the button installs the new one. A copy you changed is never written over; **Install under a new name** puts the app's version next to it as `docket-notebooks-<name>-2`.
+
+To summarize with the copies as you change them, pick the Agent Skills folder as where skills are read from. Claude Code doesn't read `~/.agents/skills`; it gets the app's skills from [the plugin](#the-claude-code-plugin).
 
 ## How a skill is written
 
@@ -86,6 +87,8 @@ description: What it writes, in one line.
 disable-model-invocation: true             # Claude Code: don't load it in other conversations
 metadata:
   title: My notes (a part from its text)   # shown in the settings
+  title-ko: "내 노트 (부분을 본문에서)"        # optional: the title, and the description, when the page is in Korean
+  description-ko: "..."                    #   or Japanese (title-ja, description-ja); the model never sees them
   docket-notebooks-layer: step             # function, module or step
   docket-notebooks-input: part-text        # material for a function or module; a step's input (above)
   docket-notebooks-output: notes           # notes, outline or markdown (below)

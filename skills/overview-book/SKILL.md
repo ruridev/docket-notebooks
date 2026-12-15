@@ -4,6 +4,10 @@ description: Short overview, the step for the whole book: the notes of the whole
 disable-model-invocation: true
 metadata:
   title: Short overview (the whole book)
+  title-ko: "짧은 개요 (책 전체)"
+  title-ja: "短い概要（本全体）"
+  description-ko: "짧은 개요의 ‘책 전체’ 단계: 최상위 부분들의 요약으로 책 전체를 정리해요."
+  description-ja: "短い概要の「本全体」の段階: 最上位の部分の要約から、本全体をまとめます。"
   docket-notebooks-layer: step
   docket-notebooks-input: book-inputs
   docket-notebooks-output: outline
