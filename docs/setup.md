@@ -8,7 +8,7 @@ How to install and run docket-notebooks. For an overview, see the [README](../RE
 - macOS, Windows or Linux
 - At least one of:
   - [Claude Code](https://claude.com/claude-code), installed and signed in on this PC
-  - [OpenCode](https://opencode.ai) or [Hermes Agent](https://github.com/NousResearch/hermes-agent), with a model on an OpenAI-compatible server on this PC (llama-server, Ollama and the like)
+  - A local LLM: a model on an OpenAI-compatible server (llama-server, LM Studio, Ollama and the like)
 
 ## First run
 
@@ -22,7 +22,7 @@ How to install and run docket-notebooks. For an overview, see the [README](../RE
    ```
 
 2. Open the link the server prints (`Create the account: http://127.0.0.1:4630/?setup=...`) and create your account.
-3. In **Settings › Connections**, add a connection: Claude Code, OpenCode or Hermes Agent (see below). **Check the connection** tells whether the command was found, and lists the model server's models.
+3. In **Settings › Connections**, add a connection: a local LLM or Claude Code (see below). **Check the connection** lists the model server's models, or tells whether the Claude Code command was found.
 4. In **Settings › Summary methods**, make a method: the connection, the model, the skills and the output language. Set the context limit to what the model takes.
 5. Optionally, in **Settings › Contents reading**, pick a connection to read the contents page of PDFs without bookmarks.
 6. Add a book with **Add a book** and its full path.
@@ -42,34 +42,30 @@ To update, stop docket-notebooks, run `git pull` and `npm install`, and start it
 
 Set the command, `claude` when it is on your `PATH`. Your Claude Code settings apply, such as how it reaches the model. To call the app's skills from the plugin, install it ([skills](skills.md#the-claude-code-plugin)); without it the app still works.
 
-## Calls through OpenCode and Hermes Agent
+## Local LLM
 
-Set the command (`opencode`, `hermes`) and the model server's address, such as `http://127.0.0.1:8080/v1`. The app gives the agent the server and the model for each run; your own agent settings and skills are not used.
+Set the model server's base address, such as `http://127.0.0.1:8080/v1`. Any server that answers the OpenAI chat completions API works: llama-server, LM Studio, Ollama, vLLM, or a proxy in front of one. The app lists the models at `<address>/models` and sends each call to `<address>/chat/completions`.
 
-- **OpenCode**: the command is a name on your `PATH` or a full path. With the default, `opencode`, and none on `PATH`, the CLI bundled with OpenCode Desktop is used when it is installed. If **Check the connection** says your version is not supported, update OpenCode.
-- **Hermes Agent**: the address may be left empty. Then `model.base_url` in Hermes' own `config.yaml` is used, and `model.default` for a summary method with no model; the settings page shows those values. If the file has neither, books that use the connection wait until you give one. The Hermes home is `HERMES_HOME`, or `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on macOS and Linux.
-
-On Windows, and on Linux without a working bubblewrap, the agent runs without an OS sandbox. Read [what that means](SECURITY.md#without-an-os-sandbox) before you use it.
+The app writes every request itself. The step skill's instructions are the system message. The skills it uses and the step's prompt, with the book's text, are the user message, followed by the schema of the answer. The schema also goes as `response_format`, so a server that supports it holds the answer to valid JSON. A server that refuses `response_format` gets the call again without it.
 
 ## Memory
 
-Before each call through OpenCode or Hermes Agent, the app checks free memory against **Settings › Memory**. When there is too little, it waits and the book shows why. It does not look at graphics card memory, and it never loads or unloads a model itself.
+Before each call to a local LLM on this PC (`127.0.0.1` or `localhost`), the app checks free memory against **Settings › Memory**. When there is too little, it waits and the book shows why. It does not look at graphics card memory, and it never loads or unloads a model itself.
 
 ## Run records
 
-Every model run leaves a record with the prompt, including the book's text, and the answer:
+Every model call leaves a record with the prompt, including the book's text, and the answer:
 
 - **Claude Code**: its usual session files, in `~/.claude/projects/`, in the folder for `data/claude-cwd`.
-- **OpenCode**: one JSONL file per run in `~/.local/share/opencode/runs/docket-notebooks/`.
-- **Hermes Agent**: one JSONL file per run in `<Hermes home>/runs/docket-notebooks/`.
+- **Local LLM**: one JSONL file per call in `data/runs/`: the request, then the server's answer.
 
-You can pick another folder for an OpenCode or Hermes connection in **Settings › Connections**. docket-notebooks never deletes a record; delete them yourself when you no longer need them. Claude Code removes its own sessions after `cleanupPeriodDays` (30 days unless set).
+You can pick another folder for a local LLM connection in **Settings › Connections**. docket-notebooks never deletes a record; delete them yourself when you no longer need them. Claude Code removes its own sessions after `cleanupPeriodDays` (30 days unless set).
 
 ## Troubleshooting
 
 **Port 4630 is already in use.** Start with `npm start -- --port=4730`.
 
-**A book waits for the server.** The command is missing, Claude Code is not signed in, the connection has no model server or the method no model, the run record can't be written, or the method's skill is gone. The book's page says which. It checks again after 1 minute, then 2, 4, up to 30, and goes on once the cause is fixed.
+**A book waits for the server.** The model server doesn't answer, the Claude Code command is missing or not signed in, the connection has no model server or the method no model, the run record can't be written, or the method's skill is gone. The book's page says which. It checks again after 1 minute, then 2, 4, up to 30, and goes on once the cause is fixed.
 
 **A part keeps failing.** Open it and press **Attempts** to see each try and the raw answer. Timeouts and answers in the wrong shape are tried again twice, a few minutes apart, then the part is left as failed. Fix the cause (for a long part, a larger context or time limit in the summary method) and press **Try again**.
 

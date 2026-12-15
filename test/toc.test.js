@@ -83,3 +83,20 @@ test('a page with almost no text everywhere is a scan', () => {
   assert.ok(looksScanned([[], [], [line('12')]]));
   assert.ok(!looksScanned([page(words(60)), page(words(60)), []]));
 });
+
+test('a bookmarked paper keeps its abstract and leaves out a references list its bookmarks do not name', () => {
+  const pages = [
+    page('A Paper', 'Abstract', 'what it found'),
+    page('Introduction', 'why'),
+    page('Conclusion', 'so', 'References', '[1] Bob'),
+    page('Appendix A', 'more'),
+  ];
+  const outline = [
+    { title: 'Introduction', page: 1, y: 842, children: [] },
+    { title: 'Conclusion', page: 2, y: 842, children: [] },
+    { title: 'Appendix A', page: 3, y: 842, children: [] },
+  ];
+  const nodes = buildToc({ kind: 'pdf', pages, outline }).nodes;
+  assert.deepEqual(nodes.map((n) => [n.title, n.skip]), [['Abstract', false], ['Introduction', false], ['Conclusion', false], ['References', true], ['Appendix A', false]]);
+  assert.equal(textBetween(pages, nodes[2].start, nodes[2].end), 'Conclusion\nso');
+});

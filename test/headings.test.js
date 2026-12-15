@@ -118,3 +118,41 @@ test('the contents are made again from the saved text with the current reader, a
   assert.equal((await books.rebuildContents(m.id)).same, true);
   assert.deepEqual(books.view(m.id).toc.nodes.map((n) => n.title), ['Alpha', 'Beta']);
 });
+
+/** A paper: title and abstract, sections in the body size and in capitals, a references list. */
+function paper() {
+  return [
+    [L('A Study of Things', 16), L('Alice Example'), L('ABSTRACT', 10), L(words(30, 1), 10)],
+    [L('INTRODUCTION'), ...body(6), L('LITERATURE REVIEW'), ...body(6)],
+    [L('A MODEL OF THINGS'), ...body(8)],
+    [L('TABLE 1'), L('Some caption text that runs long.'), ...body(4), L('CONCLUSION'), ...body(4)],
+    [L('REFERENCES'), L('[1] Bob. A book. 2020.'), L('[2] Carol. Another. 2021.')],
+  ];
+}
+
+test('a paper with its section headings in the body size gets one part per section', () => {
+  const r = outlineFromHeadings(paper(), null);
+  assert.equal(r.source, 'sections');
+  assert.deepEqual(r.outline.map((n) => n.title), ['INTRODUCTION', 'LITERATURE REVIEW', 'A MODEL OF THINGS', 'CONCLUSION', 'REFERENCES']);
+  const toc = buildToc({ kind: 'pdf', pages: paper(), outline: r.outline, outlineSource: r.source });
+  assert.equal(toc.nodes[0].title, 'Abstract');
+  assert.equal(toc.nodes.at(-1).skip, true);
+});
+
+test('numbered paper sections count up, take their subsections and lettered appendices after the references', () => {
+  const pages = [
+    [L('Abstract'), ...body(3), L('1 Introduction'), ...body(4), L('1. Do this first'), L('2 Method'), ...body(2)],
+    [L('2.1 Setup'), ...body(3), L('3 RESULTS'), ...body(3), L('7 Things counted in a list'), L('4 Conclusion'), ...body(2)],
+    [L('References'), L('[1] Bob. A book.'), L('A Extra Details'), ...body(3)],
+  ];
+  const r = outlineFromHeadings(pages, null);
+  assert.equal(r.source, 'sections');
+  assert.deepEqual(r.outline.map((n) => n.title), ['1 Introduction', '2 Method', '3 RESULTS', '4 Conclusion', 'References', 'A Extra Details']);
+  assert.deepEqual(r.outline[1].children.map((n) => n.title), ['2.1 Setup']);
+});
+
+test('a book is not read as a paper, and large-type headings still win over plain section names', () => {
+  assert.equal(outlineFromHeadings(book(), null).source, 'headings');
+  const plain = [[L('Introduction'), ...body(5)], [L('Middle', 20), ...body(5)], [L('Other', 20), ...body(5)], [L('Conclusion'), ...body(3)]];
+  assert.equal(outlineFromHeadings(plain, null).source, 'headings');
+});

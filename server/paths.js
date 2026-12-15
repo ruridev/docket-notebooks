@@ -20,7 +20,7 @@ export function portFromArgs(argv = process.argv) {
 
 /**
  * The agents' own folders: Claude Code's (~/.claude), the Hermes Agent home, and OpenCode's config folder
- * (~/.config/opencode, where its skills folder is) and data folder (~/.local/share/opencode, where run records go).
+ * (~/.config/opencode, where its skills folder is).
  */
 export function agentHomes(env = process.env, platform = process.platform) {
   const home = os.homedir();
@@ -30,6 +30,5 @@ export function agentHomes(env = process.env, platform = process.platform) {
     claude: path.resolve(env.DOCKET_NOTEBOOKS_CLAUDE_DIR || env.CLAUDE_CONFIG_DIR || path.join(home, '.claude')),
     hermes: path.resolve(hermes),
     opencode: path.resolve(env.DOCKET_NOTEBOOKS_OPENCODE_CONFIG || path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode')),
-    opencodeData: path.resolve(env.DOCKET_NOTEBOOKS_OPENCODE_DATA || path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'opencode')),
   };
 }

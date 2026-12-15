@@ -1,10 +1,9 @@
 // The settings page's data, in data/settings.json:
-//   connections  where summaries are written: { id, kind: 'hermes' | 'opencode', name, bin, baseUrl, runsDir }
-//                (Hermes Agent or OpenCode, which reach a local model at baseUrl, an OpenAI-compatible server;
-//                runsDir: where each run's record goes, '' for the agent's own: <Hermes home>/runs/docket-notebooks,
-//                ~/.local/share/opencode/runs/docket-notebooks) or { id, kind: 'claude', name, bin } (Claude Code);
-//                the command, found on PATH when left out. A connection of the old 'local' kind (a model server
-//                called directly) is kept as it was until it is switched; it can't be called.
+//   connections  where summaries are written: { id, kind: 'local', name, baseUrl, runsDir } (a local LLM: an
+//                OpenAI-compatible server at baseUrl, such as http://127.0.0.1:8080/v1; runsDir: where each call's
+//                record goes, '' for <data>/runs) or { id, kind: 'claude', name, bin } (Claude Code; the command,
+//                found on PATH when left out). Connections saved as OpenCode or Hermes Agent ones, or as the first
+//                'local' kind, are read as local LLMs at the same server.
 //   methods      summary methods: { id, name, description, connection, model, effort, steps, language,
 //                contextTokens, maxOutputTokens, timeoutSec }; steps: the step skill of each step of the flow,
 //                { part, piece, join, book } (layers.js). A method saved before the layers named one skill
@@ -18,14 +17,11 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { readJson, writeJson } from './store.js';
-import { HERMES_EFFORTS } from './providers/hermes.js';
 import { CLAUDE_EFFORTS } from './providers/claude.js';
 import { PLACES, TARGETS } from './skills.js';
 import { claudePlugin, forgetPlugin, sameSkill } from './plugin.js';
 import { CLAUDE_WORK_DIR, recordFolderOf } from './providers/claude.js';
-import { hermesRunsDir, hermesDefaults } from './providers/hermes.js';
-import { opencodeRunsDir } from './providers/opencode.js';
-import { isServerUrl } from './providers/agent-run.js';
+import { isServerUrl, localRunsDir } from './providers/local.js';
 import { agentHomes, ROOT } from './paths.js';
 import { SLOT_NAMES, migrateMethod } from './layers.js';
 
@@ -36,10 +32,8 @@ export const DEFAULTS = {
   skillsFrom: 'app',
   tocReader: { connection: '', model: '' },
 };
-const KINDS = ['hermes', 'opencode', 'claude', 'local'];
-const EFFORTS = { hermes: HERMES_EFFORTS, opencode: [''], claude: CLAUDE_EFFORTS, local: [''] };
-// Agents that reach a local model at a server address the app gives them.
-const AGENTS = ['hermes', 'opencode'];
+const KINDS = ['local', 'claude'];
+const EFFORTS = { claude: CLAUDE_EFFORTS, local: [''] };
 export const LANGUAGES = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 
 const ID = /^[a-z0-9]{1,16}$/;
@@ -49,27 +43,24 @@ const int = (v, min, max, dflt) => { const n = Number(v); return Number.isIntege
 const num = (v, min, max, dflt) => { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : dflt; };
 
 /**
- * Checks what the page sent: { settings } or { error, at, step?, problem? }. localIds: the saved connections
- * of the old 'local' kind, the only ones that may keep it. stepProblem(step, name, methodId): why a skill
- * can't be a method's skill for a step, or null (the server's checks the layer, input and output).
+ * Checks what the page sent: { settings } or { error, at, step?, problem? }. stepProblem(step, name, methodId):
+ * why a skill can't be a method's skill for a step, or null (the server's checks the layer, input and output).
  */
-export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' }), localIds = [] } = {}) {
+export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' }) } = {}) {
   const out = { connections: [], methods: [], memory: { ...DEFAULTS.memory }, skillsFrom: PLACES.includes(input?.skillsFrom) ? input.skillsFrom : 'app', tocReader: { connection: '', model: '' } };
   const conns = Array.isArray(input?.connections) ? input.connections.slice(0, 20) : [];
   for (const [i, c] of conns.entries()) {
-    const kind = KINDS.includes(c?.kind) && (c.kind !== 'local' || localIds.includes(c.id)) ? c.kind : null;
+    const kind = KINDS.includes(c?.kind) ? c.kind : null;
     const name = str(c?.name, 80);
     if (!kind || !name) return { error: 'connection', at: i };
     const conn = { id: ID.test(c.id) ? c.id : newId(), kind, name };
-    // Kept as it was, to be switched by hand.
-    if (kind === 'local') Object.assign(conn, { baseUrl: str(c.baseUrl, 300), checkLoaded: c.checkLoaded !== false, jsonSchema: c.jsonSchema !== false });
-    else conn.bin = str(c.bin, 500) || kind;
-    if (AGENTS.includes(kind)) {
+    if (kind === 'claude') conn.bin = str(c.bin, 500) || kind;
+    if (kind === 'local') {
       const baseUrl = str(c.baseUrl, 300);
       if (baseUrl && !isServerUrl(baseUrl)) return { error: 'base_url', at: i };
       conn.baseUrl = baseUrl;
     }
-    const runsDir = AGENTS.includes(kind) ? str(c.runsDir, 500) : '';
+    const runsDir = kind === 'local' ? str(c.runsDir, 500) : '';
     if (runsDir) {
       if (!path.isAbsolute(runsDir) && !/^~(?=$|[\\/])/.test(runsDir)) return { error: 'runs_dir', at: i };
       conn.runsDir = runsDir;
@@ -90,8 +81,7 @@ export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' 
       steps[step] = name;
     }
     const kind = out.connections.find((c) => c.id === m.connection).kind;
-    // Hermes falls back on the model in its own settings; OpenCode has none to fall back on.
-    if (kind === 'opencode' && !str(m.model, 200)) return { error: 'method_model', at: i };
+    if (kind === 'local' && !str(m.model, 200)) return { error: 'method_model', at: i };
     out.methods.push({
       id: ID.test(m.id) ? m.id : newId(),
       name,
@@ -130,6 +120,10 @@ export class Settings {
     delete this.value.registers;
     // Methods saved before the layers name one skill: read as step skills, saved with them next time.
     this.value.methods = this.value.methods.map(migrateMethod);
+    this.value.connections = this.value.connections.map(migrateConnection);
+    // Reasoning levels belonged to Hermes; a local LLM takes none.
+    const local = new Set(this.value.connections.filter((c) => c.kind === 'local').map((c) => c.id));
+    this.value.methods = this.value.methods.map((m) => (local.has(m.connection) && m.effort ? { ...m, effort: '' } : m));
   }
 
   get() { return this.value; }
@@ -140,6 +134,17 @@ export class Settings {
   methods() {
     return this.value.methods.map((m) => ({ ...m, connection: this.value.connections.find((c) => c.id === m.connection) })).filter((m) => m.connection);
   }
+}
+
+/**
+ * A connection saved as OpenCode or Hermes Agent (which reached a local model at baseUrl), or as the first 'local'
+ * kind (whose address had no /v1), as a local LLM at the same server. Others as they are.
+ */
+export function migrateConnection(c) {
+  if (!['opencode', 'hermes', 'local'].includes(c?.kind)) return c;
+  let baseUrl = String(c.baseUrl || '');
+  if (c.kind === 'local' && isServerUrl(baseUrl) && ['', '/'].includes(new URL(baseUrl).pathname)) baseUrl = `${baseUrl.replace(/\/+$/, '')}/v1`;
+  return { id: c.id, kind: 'local', name: c.name, baseUrl, ...(c.runsDir && { runsDir: c.runsDir }) };
 }
 
 /** A folder as the settings page shows it: under the home folder as ~/... */
@@ -195,7 +200,7 @@ async function pluginState(settings, skills) {
 
 /** Where each kind of connection keeps its run records, as the settings page shows them. */
 function recordPlaces() {
-  return { claude: shownPath(path.join(agentHomes().claude, 'projects', recordFolderOf(CLAUDE_WORK_DIR))), hermes: shownPath(hermesRunsDir('')), opencode: shownPath(opencodeRunsDir('')) };
+  return { claude: shownPath(path.join(agentHomes().claude, 'projects', recordFolderOf(CLAUDE_WORK_DIR))), local: shownPath(localRunsDir('')) };
 }
 
 /**
@@ -218,7 +223,6 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
         skillPlaces: skillPlaces(skills, settings.get().skillsFrom),
         installs: installs(skills),
         records: recordPlaces(),
-        hermesDefaults: (({ baseUrl, model, file }) => ({ baseUrl, model, file: shownPath(file) }))(hermesDefaults()),
         memory: await memoryNow(),
       } };
     }
@@ -254,8 +258,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       return { status: 200, body: { name: r.name, dir: shownPath(r.dir), skills: skillList() } };
     }
     if (pathname === '/api/settings' && req.method === 'PUT') {
-      const localIds = settings.get().connections.filter((c) => c.kind === 'local').map((c) => c.id);
-      const r = checkSettings((await body())?.settings, { stepProblem, localIds });
+      const r = checkSettings((await body())?.settings, { stepProblem });
       if (r.error) return { status: 400, body: r };
       settings.save(r.settings);
       return { status: 200, body: { settings: r.settings } };
@@ -278,12 +281,9 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
       if (r.error) return { status: 400, body: { error: r.error } };
       const provider = makeConnection(r.settings.connections[0]);
       try {
-        const models = await provider.models();
-        // The agent's version, and whether this app was checked with it (OpenCode)
-        return { status: 200, body: { models, ...(provider.about && { cli: await provider.about() }) } };
+        return { status: 200, body: { models: await provider.models() } };
       } catch (e) {
-        // A CLI that lacks what a run needs says what to do about it
-        return { status: 200, body: { error: e.code || 'unavailable', ...(e.code === 'cli_unsupported' && { message: String(e.message) }) } };
+        return { status: 200, body: { error: e.code || 'unavailable' } };
       }
     }
     return null;

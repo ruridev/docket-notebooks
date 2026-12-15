@@ -8,7 +8,7 @@ How to use docket-notebooks once it runs. For installing, see [Setup](setup.md).
 
 ## Contents
 
-Before a book is started, its page shows the contents, where they came from and how many parts will be summarized. They come from the PDF's bookmarks or the Markdown headings. For a PDF without bookmarks, they come from the book's own contents page, read by the model under **Settings › Contents reading**, or else from the lines in larger type, or else from groups of 20 pages. Parts such as the index or the bibliography are shown struck through and not summarized.
+Before a book is started, its page shows the contents, where they came from and how many parts will be summarized. They come from the PDF's bookmarks or the Markdown headings. For a PDF without bookmarks, they come from the book's own contents page, read by the model under **Settings › Contents reading**, or else from the lines in larger type, or else from groups of 20 pages. A paper gets one part per section (Abstract, Introduction, ...), found by the usual section names even when the headings are set in the body size. Parts such as the index or the bibliography are shown struck through and not summarized.
 
 The contents can't be edited by hand. When they look wrong, press **Make the contents again**. On a book already started, this throws its summaries away.
 
@@ -36,7 +36,7 @@ When a skill a part was written with changes, the part is marked as written with
 ## Settings
 
 - **Summary methods**: connection, model, reasoning level, the step skill of each step (or one style for all), output language, and limits on context, answer length and time per call.
-- **Connections**: Claude Code, OpenCode or Hermes Agent, with its command, the model server for OpenCode and Hermes, and where run records go ([setup](setup.md#run-records)).
+- **Connections**: a local LLM with its model server address, or Claude Code with its command, and where run records go ([setup](setup.md#run-records)).
 - **Skills**: the skills and their files, **Copy to customise**, where your own skills are read from, whether the Claude Code plugin is installed, and buttons that install the app's skills into OpenCode and Hermes ([skills](skills.md)).
 - **Contents reading**: the connection and model that read contents pages, or none.
 - **Memory**: the free memory needed before each call to a model on this PC.

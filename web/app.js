@@ -46,7 +46,6 @@ let books = null; // [{ id, title, status }]
 let book = null; // the open book: { id, title, status, toc }
 let modal = null; // { type: 'add', busy, error }
 let methods = null; // [{ id, name, description }]
-let run = null; // { sandbox }: whether OpenCode and Hermes run in an OS sandbox on this PC
 const ui = { node: null, method: null, startError: '', loaded: null, summary: null };
 
 const route = () => {
@@ -57,9 +56,8 @@ const route = () => {
   return { view: 'books' };
 };
 
-// The header's middle: what is open, and where this PC has no OS sandbox, a mark that says so (as in docket-gits)
-const nosbChip = () => (run && !run.sandbox ? `<span class="nosb-chip" title="${esc(tr('nosb_chip_title'))}">${esc(tr('nosb_chip'))}</span>` : '');
-const setMid = (html = '') => { $('#hdrMid').innerHTML = html + nosbChip(); };
+// The header's middle: what is open
+const setMid = (html = '') => { $('#hdrMid').innerHTML = html; };
 
 // ---------- book list ----------
 const bar = (p, done) => `<span class="bar${done ? ' done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total ? Math.round((p.done / p.total) * 100) : 0}%"></i></span>`;
@@ -441,10 +439,9 @@ const SAVED_PANES = ['methods', 'connections', 'tocReader', 'memory'];
 // Panes that read the settings but have nothing to save
 const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
 // Reasoning levels each kind of connection takes ('' leaves it to the CLI).
-const EFFORTS = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'], hermes: ['', 'none', 'low', 'medium', 'high'] };
-// Connections that pick a model: Claude Code by its aliases, Hermes and OpenCode from their model server.
-const PICKS_MODEL = ['claude', 'hermes', 'opencode'];
-const AGENTS = ['hermes', 'opencode'];
+const EFFORTS = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'] };
+// Connections that pick a model: Claude Code by its aliases, a local LLM from its model server.
+const PICKS_MODEL = ['claude', 'local'];
 // The steps a method picks a step skill for, with the input each gives and the outputs it takes (server/layers.js).
 const STEPS = {
   part: { input: 'part-text', outputs: ['notes', 'outline', 'markdown'] },
@@ -496,11 +493,10 @@ async function loadModels(connId) {
   const r = await api('/api/connections/check', { method: 'POST', body: { connection: c } });
   if (r.data.models) {
     sd.models[connId] = r.data.models;
-    const cli = r.data.cli;
-    sd.checks[connId] = [tr('conn_ok_cli', { name: c.kind }), cli?.version && tr('cli_version', { version: cli.version }), cli?.version && !cli.verified && tr('cli_unchecked', { checked: cli.checked.join(', ') })].filter(Boolean).join(' ');
+    sd.checks[connId] = c.kind === 'local' ? tr('conn_ok_server', { n: r.data.models.length }) : tr('conn_ok_cli', { name: tr(`kind_${c.kind}`) });
   } else {
     sd.models[connId] = null;
-    sd.checks[connId] = r.data.message ? `${tr('conn_err')} ${r.data.message}` : tr('conn_err');
+    sd.checks[connId] = tr('conn_err');
   }
   if (route().view === 'settings') renderSettings(route().pane);
 }
@@ -560,20 +556,17 @@ function connectionsPane() {
   if (c) {
     form = `<h4>${esc(c.name || tr('newConnection'))}</h4>
       ${row(tr('f_name'), `<input data-c="name" value="${esc(c.name)}" maxlength="80">`)}
-      ${row(tr('f_kind'), `<select data-c="kind">${c.kind === 'local' ? `<option value="local" selected disabled>${esc(tr('kind_local'))}</option>` : ''}${opt('claude', tr('kind_claude'), c.kind)}${opt('opencode', tr('kind_opencode'), c.kind)}${opt('hermes', tr('kind_hermes'), c.kind)}</select>`)}
-      ${c.kind === 'local' ? row('', `<p class="note err">${esc(tr('conn_local_retired'))}</p>`) : `
-      ${row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="${esc(c.kind)}" spellcheck="false">`)}
-      ${AGENTS.includes(c.kind) ? `<div class="form-row top"><label>${esc(tr('f_server'))}</label><span class="stack"><input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="${esc(c.kind === 'hermes' && sd.hermesDefaults?.baseUrl || 'http://127.0.0.1:8080/v1')}" spellcheck="false"><span class="help">${esc(tr('server_help'))}</span>${c.kind === 'hermes' && !c.baseUrl ? `<span class="help">${esc(sd.hermesDefaults?.baseUrl ? tr('server_from_hermes', { url: sd.hermesDefaults.baseUrl, model: sd.hermesDefaults.model || '-', file: sd.hermesDefaults.file }) : tr('server_none_hermes'))}</span>` : ''}</span></div>` : ''}
-      <div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${AGENTS.includes(c.kind)
-        ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.[c.kind] || '')}" spellcheck="false"><span class="help">${esc(tr('runs_agent'))}</span>`
+      ${row(tr('f_kind'), `<select data-c="kind">${opt('local', tr('kind_local'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
+      ${c.kind === 'local'
+        ? `<div class="form-row top"><label>${esc(tr('f_server'))}</label><span class="stack"><input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="http://127.0.0.1:8080/v1" spellcheck="false"><span class="help">${esc(tr('server_help'))}</span></span></div>`
+        : row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="claude" spellcheck="false">`)}
+      <div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${c.kind === 'local'
+        ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.local || '')}" spellcheck="false"><span class="help">${esc(tr('runs_local'))}</span>`
         : `<span class="mono path">${esc(sd.records?.claude || '')}</span><span class="help">${esc(tr('runs_claude'))}</span>`}</span></div>
-      ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}`}
+      ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }
-  // Where this PC has no OS sandbox, what that means for the agents, as docket-gits says it in its settings
-  const nosb = run && !run.sandbox ? `<h4>${esc(tr('nosb_head'))}</h4>
-    <div class="nosb-warn"><p>${esc(tr('nosb_help'))}</p><ul>${['limits', 'skills', 'yours'].map((k) => `<li>${esc(tr(`nosb_${k}`))}</li>`).join('')}</ul></div>` : '';
-  return `<h3>${esc(tr('connections'))}</h3>${nosb}${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
+  return `<h3>${esc(tr('connections'))}</h3>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
     <p><button class="btn" type="button" data-act="addConnection">+ ${esc(tr('addConnection'))}</button></p>${form}`;
 }
 
@@ -791,7 +784,7 @@ function settingsAction(act) {
     }
     case 'delMethod': st.methods = st.methods.filter((x) => x.id !== sd.sel.method); sd.sel.method = st.methods[0]?.id || null; break;
     case 'addConnection': {
-      const c = { id: newId(), kind: 'hermes', name: '' };
+      const c = { id: newId(), kind: 'local', name: '' };
       st.connections.push(c);
       sd.sel.connection = c.id;
       break;
@@ -894,8 +887,7 @@ window.addEventListener('hashchange', () => {
 });
 
 (async () => {
-  const [r, s] = await Promise.all([api('/api/auth'), api('/api/run')]);
+  const r = await api('/api/auth');
   user = r.data.user || '';
-  run = s.ok ? s.data : null;
   render();
 })();

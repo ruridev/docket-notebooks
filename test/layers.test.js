@@ -14,7 +14,6 @@ import { Runs } from '../server/runs.js';
 import { Settings } from '../server/settings.js';
 import { SLOT_NAMES, stepsOf, migrateMethod } from '../server/layers.js';
 import { buildCall } from '../server/prompt.js';
-import { makeRun } from '../server/providers/agent-run.js';
 import { createFake } from '../server/providers/fake.js';
 import { ROOT } from './helpers.js';
 import { makePdf, words } from './pdf.js';
@@ -164,16 +163,3 @@ test('a skill of the user’s from before the layers writes every step as before
   assert.ok(callFor(part).user.startsWith('Do section. <source>\nSome text.\n</source>'));
 });
 
-test('an agent’s run folder has the step skill and every skill it uses, read-only, named as the app names them', () => {
-  const skills = new Skills({ appDir: APP });
-  const { recipe } = skills.compose('docket-notebooks-term-notes-join', 'join');
-  const run = makeRun('test', recipe, 'skills');
-  try {
-    assert.deepEqual(fs.readdirSync(path.join(run.home, 'skills')).sort(), ['docket-notebooks-explain-terms', STUDY, 'docket-notebooks-term-notes', 'docket-notebooks-term-notes-join']);
-    const step = fs.readFileSync(path.join(run.home, 'skills', 'docket-notebooks-term-notes-join', 'SKILL.md'), 'utf8');
-    assert.match(step, /docket-notebooks-uses: docket-notebooks-term-notes\n/);
-    assert.ok(fs.existsSync(path.join(run.home, 'skills', 'docket-notebooks-term-notes-join', 'prompt.md')));
-  } finally {
-    run.remove();
-  }
-});

@@ -54,11 +54,11 @@ Skills are [Agent Skills](https://agentskills.io) folders. In **Settings › Ski
 - **The app**: `data/skills/`.
 - **Claude Code**: `~/.claude/skills/<name>/` (under `CLAUDE_CONFIG_DIR` when it is set).
 - **OpenCode**: `~/.config/opencode/skills/<name>/` (under `XDG_CONFIG_HOME` when it is set).
-- **Hermes Agent**: `<Hermes home>/skills/`, in any category folder ([Hermes home](setup.md#calls-through-opencode-and-hermes-agent)).
+- **Hermes Agent**: `<Hermes home>/skills/`, in any category folder. The Hermes home is `HERMES_HOME`, or `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on macOS and Linux.
 
 A skill is read from the picked place first, then from `data/skills/`, then from the app. A copy that can't be used, for example because a file is missing or its front matter is wrong, is passed over for the app's skill, and the skill's page in the settings says why.
 
-`DOCKET_NOTEBOOKS_CLAUDE_DIR`, `DOCKET_NOTEBOOKS_HERMES_HOME`, `DOCKET_NOTEBOOKS_OPENCODE_CONFIG` (for `~/.config/opencode`) and `DOCKET_NOTEBOOKS_OPENCODE_DATA` (for `~/.local/share/opencode`) point the app at other folders.
+`DOCKET_NOTEBOOKS_CLAUDE_DIR`, `DOCKET_NOTEBOOKS_HERMES_HOME` and `DOCKET_NOTEBOOKS_OPENCODE_CONFIG` (for `~/.config/opencode`) point the app at other folders.
 
 ## Using the app's skills in OpenCode and Hermes
 

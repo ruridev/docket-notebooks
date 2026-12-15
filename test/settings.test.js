@@ -1,38 +1,34 @@
-// Settings as the page sends them, the memory check, and the settings API with a stand-in Hermes.
+// Settings as the page sends them, the memory check, and the settings API with a stand-in model server.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSettings, DEFAULTS, Settings, stepProblemFor } from '../server/settings.js';
+import { checkSettings, DEFAULTS, Settings, migrateConnection, stepProblemFor } from '../server/settings.js';
 import { Skills } from '../server/skills.js';
 import { memoryWait } from '../server/memory.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { startServer, tmpDir, ROOT } from './helpers.js';
 import { modelServer } from './model-server.js';
 
-const conn = { id: 'c1', kind: 'hermes', name: 'Hermes', baseUrl: 'http://127.0.0.1:8080/v1' };
+const conn = { id: 'c1', kind: 'local', name: 'Local LLM', baseUrl: 'http://127.0.0.1:8080/v1' };
 const STEPS = { part: 'docket-notebooks-study-notes-part', piece: 'docket-notebooks-study-notes-piece', join: 'docket-notebooks-study-notes-join', book: 'docket-notebooks-study-notes-book' };
 const method = { id: 'm1', name: 'Study', connection: 'c1', model: 'local-model', steps: STEPS };
 // Every step skill fits but those not named after study notes.
 const CHECK = { stepProblem: (step, name) => (name === STEPS[step] ? null : { code: 'not_found' }) };
-const FAKE_HERMES = path.join(ROOT, 'test', 'fake-hermes.js');
-const FAKE_OPENCODE = path.join(ROOT, 'test', 'fake-opencode.js');
 
 test('settings are checked field by field', () => {
   const ok = checkSettings({ connections: [conn], methods: [method] }, CHECK).settings;
-  assert.deepEqual(ok.connections[0], { ...conn, bin: 'hermes' });
+  assert.deepEqual(ok.connections[0], conn);
   assert.deepEqual(ok.methods[0], { ...method, description: '', effort: '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 });
   assert.deepEqual(ok.memory, DEFAULTS.memory);
   assert.deepEqual(checkSettings({ connections: [conn], methods: [{ ...method, steps: { ...STEPS, join: 'nope' } }] }, CHECK), { error: 'method_skill', at: 0, step: 'join', problem: { code: 'not_found' } });
   assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, connection: 'zz' }] }, CHECK).error, 'method_connection');
   assert.equal(checkSettings({ connections: [{ ...conn, kind: 'cloud' }] }).error, 'connection');
-  // A model server is given as an http(s) address; OpenCode needs a model for each method.
+  // A model server is given as an http(s) address, and a local LLM needs a model for each method.
   assert.deepEqual(checkSettings({ connections: [{ ...conn, baseUrl: 'file:///etc/passwd' }] }), { error: 'base_url', at: 0 });
-  assert.equal(checkSettings({ connections: [{ ...conn, kind: 'opencode' }] }).settings.connections[0].baseUrl, conn.baseUrl);
-  assert.deepEqual(checkSettings({ connections: [{ ...conn, kind: 'opencode' }], methods: [{ ...method, model: '' }] }, CHECK), { error: 'method_model', at: 0 });
-  // Hermes falls back on the model in its own settings.
-  assert.equal(checkSettings({ connections: [conn], methods: [{ ...method, model: '' }] }, CHECK).settings.methods[0].model, '');
+  assert.deepEqual(checkSettings({ connections: [conn], methods: [{ ...method, model: '' }] }, CHECK), { error: 'method_model', at: 0 });
+  assert.equal(checkSettings({ connections: [{ ...conn, kind: 'hermes' }] }).error, 'connection');
+  assert.equal(checkSettings({ connections: [{ ...conn, bin: 'x' }] }).settings.connections[0].bin, undefined);
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', baseUrl: 'http://x' }] }).settings.connections[0].baseUrl, undefined);
   const odd = checkSettings({ connections: [conn], methods: [{ ...method, effort: 'max', contextTokens: -5, extra: 1 }] }, CHECK).settings.methods[0];
   assert.equal(odd.effort, '');
@@ -51,11 +47,26 @@ test('the memory check holds back only providers on this PC, by free memory and 
   assert.equal(await memoryWait({ ...rules, enabled: false }, local, at(1, 99)), null);
 });
 
-test('a direct local connection is kept as it was until it is switched, and no new one can be made', () => {
-  const old = { id: 'c9', kind: 'local', name: 'Local LLM', baseUrl: 'http://127.0.0.1:8080', checkLoaded: true, jsonSchema: true };
-  assert.deepEqual(checkSettings({ connections: [old] }, { localIds: ['c9'] }).settings.connections[0], old);
-  assert.equal(checkSettings({ connections: [old] }).error, 'connection');
-  assert.deepEqual(checkSettings({ connections: [{ ...old, kind: 'hermes' }] }, { localIds: ['c9'] }).settings.connections[0], { id: 'c9', kind: 'hermes', name: 'Local LLM', bin: 'hermes', baseUrl: 'http://127.0.0.1:8080' });
+test('connections saved as OpenCode, Hermes Agent or the first local kind are read as local LLMs at the same server', () => {
+  const file = path.join(tmpDir('old-settings'), 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({
+    connections: [
+      { id: 'c1', kind: 'opencode', name: 'OpenCode', bin: 'opencode', baseUrl: 'http://127.0.0.1:8080/v1' },
+      { id: 'c2', kind: 'hermes', name: 'Hermes', bin: 'hermes', baseUrl: '', runsDir: '~/runs' },
+      { id: 'c3', kind: 'local', name: 'Direct', baseUrl: 'http://127.0.0.1:8080', checkLoaded: true, jsonSchema: true },
+      { id: 'c4', kind: 'claude', name: 'Claude', bin: 'claude' },
+    ],
+    methods: [{ ...method, connection: 'c2', effort: 'high' }, { ...method, id: 'm2', connection: 'c4', effort: 'high' }],
+  }));
+  const saved = new Settings(file).get();
+  assert.deepEqual(saved.connections, [
+    { id: 'c1', kind: 'local', name: 'OpenCode', baseUrl: 'http://127.0.0.1:8080/v1' },
+    { id: 'c2', kind: 'local', name: 'Hermes', baseUrl: '', runsDir: '~/runs' },
+    { id: 'c3', kind: 'local', name: 'Direct', baseUrl: 'http://127.0.0.1:8080/v1' },
+    { id: 'c4', kind: 'claude', name: 'Claude', bin: 'claude' },
+  ]);
+  assert.deepEqual(saved.methods.map((m) => m.effort), ['', 'high']);
+  assert.deepEqual(migrateConnection({ id: 'c5', kind: 'local', name: 'L', baseUrl: 'http://127.0.0.1:8070/llm/v1' }).baseUrl, 'http://127.0.0.1:8070/llm/v1');
 });
 
 let s;
@@ -64,29 +75,22 @@ before(async () => { s = await startServer(); models = await modelServer(['local
 after(() => { s.stop(); models.close(); });
 
 test('saved summary methods are offered for starting, and a connection can be checked', async () => {
-  const settings = { connections: [{ ...conn, bin: FAKE_HERMES, baseUrl: models.url }], methods: [method] };
+  const settings = { connections: [{ ...conn, baseUrl: models.url }], methods: [method] };
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings } })).status, 200);
   const got = (await s.call('/api/settings')).data;
   assert.equal(got.settings.methods[0].name, 'Study');
   assert.ok(got.skills.some((k) => k.name === 'docket-notebooks-study-notes'));
   assert.ok(got.memory.totalGB > 0);
-  // Where each kind of connection keeps its run records: here, the tests' own homes.
-  assert.ok(got.records.hermes.endsWith('no-hermes/runs/docket-notebooks'));
+  // Where each kind of connection keeps its run records: a local LLM in the app's data, Claude Code in its own home.
+  assert.equal(got.records.local, path.join(s.dataDir, 'runs').split(path.sep).join('/').replace(os.homedir().split(path.sep).join('/'), '~'));
   assert.match(got.records.claude, /\/projects\/[^/]*-claude-cwd$/);
   assert.deepEqual((await s.call('/api/methods')).data.methods, [{ id: 'm1', name: 'Study', description: '' }]);
   const check = (await s.call('/api/connections/check', { method: 'POST', body: { connection: settings.connections[0] } })).data;
   assert.deepEqual(check.models.map((m) => m.id), ['local-model']);
-  assert.ok(got.records.opencode.endsWith('no-opencode-data/runs/docket-notebooks'));
-  assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, bin: path.join(tmpDir('none'), 'hermes') } } })).data.error, 'cli_missing');
-  // OpenCode: its version and whether it was checked; one that lacks what a run needs says what to do.
-  const opencode = { id: 'c2', kind: 'opencode', name: 'OpenCode', bin: FAKE_OPENCODE, baseUrl: models.url };
-  assert.deepEqual((await s.call('/api/connections/check', { method: 'POST', body: { connection: opencode } })).data.cli, { version: '1.19.6', checked: ['1.19.6', '2.5.1'], verified: true });
-  const old = path.join(tmpDir('old-opencode'), 'opencode.js');
-  fs.writeFileSync(old, `process.env.FAKE_OPENCODE_VERSION = '0.9.0';\nawait import(${JSON.stringify(pathToFileURL(FAKE_OPENCODE).href)});\n`);
-  const refused = (await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...opencode, bin: old } } })).data;
-  assert.equal(refused.error, 'cli_unsupported');
-  assert.match(refused.message, /lacks `opencode run --format json`/);
-  assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'local' }] } } })).status, 400);
+  // A server that isn't there, and one not set.
+  assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: 'http://127.0.0.1:9/v1' } } })).data.error, 'server_unreachable');
+  assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: '' } } })).data.error, 'no_server');
+  assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'opencode' }] } } })).status, 400);
 });
 
 test('where skills are read from is one of the app, Claude Code, OpenCode and Hermes', () => {
@@ -136,12 +140,12 @@ test('a Claude Code connection is kept with its command', () => {
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C' }], methods: [{ id: 'm', name: 'M', connection: 'c2', effort: 'on', steps: STEPS }] }, CHECK).settings.methods[0].effort, '');
 });
 
-test('a Hermes connection may name its run records folder, as a full path or under ~/', () => {
+test('a local LLM connection may name its run records folder, as a full path or under ~/', () => {
   const runsOf = (runsDir) => checkSettings({ connections: [{ ...conn, runsDir }] });
   assert.equal(runsOf('').settings.connections[0].runsDir, undefined);
-  assert.equal(runsOf('~/hermes-runs').settings.connections[0].runsDir, '~/hermes-runs');
-  assert.equal(runsOf(path.resolve('/tmp/hermes-runs')).settings.connections[0].runsDir, path.resolve('/tmp/hermes-runs'));
-  assert.deepEqual(runsOf('hermes-runs'), { error: 'runs_dir', at: 0 });
+  assert.equal(runsOf('~/llm-runs').settings.connections[0].runsDir, '~/llm-runs');
+  assert.equal(runsOf(path.resolve('/tmp/llm-runs')).settings.connections[0].runsDir, path.resolve('/tmp/llm-runs'));
+  assert.deepEqual(runsOf('llm-runs'), { error: 'runs_dir', at: 0 });
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', runsDir: '/tmp/x' }] }).settings.connections[0].runsDir, undefined);
 });
 

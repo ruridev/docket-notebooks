@@ -1,9 +1,11 @@
-// A table of contents for a PDF without bookmarks, from two clues:
+// A table of contents for a PDF without bookmarks, from three clues:
 //   A. headings: lines in larger type than the body text (no model needed)
 //   B. the book's own contents page, read by a model (server/tocreader.js), matched to the headings
+//   C. a paper's section headings (Introduction, Results, ...), often set in the body size (paperSections)
 // B tells which heading size is the chapter level and keeps the book's own titles in order; A tells
-// where each one starts. Either alone works too. When neither finds at least two parts, the caller falls
-// back to groups of pages.
+// where each one starts. Either alone works too. C comes before A when its headings are numbered or in
+// capitals, and after A otherwise. When none finds at least two parts, the caller falls back to groups
+// of pages.
 
 const LEVELS = 2; // chapters and one level below
 const TOC_WORDS = /\b(contents?|table of contents|content list|inhalt|sommaire|table des mati[eè]res|[ií]ndice)\b|\u76ee\u6b21|\ubaa9\ucc28|\ucc28\ub840/i;
@@ -137,13 +139,112 @@ export function outlineFromHeadings(pages, entries) {
       if (items.length >= 2) return { outline: tree(items), source: 'contents' };
     }
   }
+  const paper = paperSections(pages);
+  if (paper?.strong) return { outline: tree(paper.items), source: 'sections' };
   // Headings alone: the largest size that occurs at least twice is the chapter level.
   const counts = new Map();
   for (const h of heads) counts.set(h.size, (counts.get(h.size) || 0) + 1);
   const levels = sizes.filter((s) => counts.get(s) >= 2).slice(0, LEVELS);
-  if (!levels.length) return null;
   const items = heads.filter((h) => levels.includes(h.size)).map((h) => ({ title: h.text, page: h.page, line: h.line, level: levels.indexOf(h.size) + 1 }));
-  return items.length >= 2 ? { outline: tree(items), source: 'headings' } : null;
+  if (items.length >= 2) return { outline: tree(items), source: 'headings' };
+  return paper ? { outline: tree(paper.items), source: 'sections' } : null;
+}
+
+// The section names most papers use. A line that is only one of these (numbered or not) is a section heading.
+const PAPER_WORDS = [
+  'introduction', 'background', 'related work', 'related works', 'literature review', 'preliminaries', 'overview',
+  'method', 'methods', 'methodology', 'approach', 'materials and methods', 'design', 'implementation',
+  'experiments', 'experimental setup', 'experimental results', 'evaluation', 'results', 'findings', 'analysis',
+  'discussion', 'limitations', 'future work', 'threats to validity', 'conclusion', 'conclusions', 'summary',
+  'references', 'bibliography', 'acknowledgments', 'acknowledgements', 'appendix',
+];
+const ENDINGS = ['conclusion', 'conclusions', 'references', 'bibliography', 'discussion', 'results', 'evaluation', 'experiments'];
+const MAX_SECTION_CHARS = 100;
+
+/** A standalone line read as a numbered or plain heading: { num, kind, name } or null. */
+function headingParts(text) {
+  const t = text.trim();
+  if (t.length > MAX_SECTION_CHARS || !/\p{L}/u.test(t) || /[.,;:]$/.test(t) || CAPTION.test(t)) return null;
+  const m = /^(?:(\d{1,2})\.?|([IVX]{1,5})\.|([A-H])\.?)\s+(\S.*)$/.exec(t);
+  if (!m) return { num: null, kind: 'none', name: t };
+  if (m[1]) return { num: Number(m[1]), kind: 'arabic', name: m[4] };
+  if (m[2]) return { num: roman(m[2]), kind: 'roman', name: m[4] };
+  // "A Model of Things" is a plain title too; the letter counts only for appendices (letter).
+  return { num: null, kind: 'none', name: t, letter: m[3].charCodeAt(0) - 64 };
+}
+const CAPTION = /^(table|figure|fig\.?|algorithm|listing|equation|eq\.?)\s*\d/i;
+const roman = (s) => [...s].reduce((n, c, i, a) => { const v = { I: 1, V: 5, X: 10 }[c]; const next = { I: 1, V: 5, X: 10 }[a[i + 1]] || 0; return n + (v < next ? -v : v); }, 0);
+const isUpper = (s) => s === s.toUpperCase() && s !== s.toLowerCase();
+/** The section name a heading starts with ("Conclusion and Future Work" -> conclusion), or null. */
+function paperWord(name) {
+  const n = norm(name);
+  return PAPER_WORDS.find((w) => n === w || n.startsWith(`${w} and `) || n.startsWith(`${w} `) && n.split(' ').length <= w.split(' ').length + 3) || null;
+}
+
+/**
+ * The sections of a paper, whose headings are often set in the body size: lines that are only a common
+ * section name (Introduction, Results, References, ...), and the other lines in the same style as those
+ * (size, capitals, numbering), so that a paper's own section titles are found too. Numbered sections
+ * count up; "3.1 ..." under section 3 is one level below. Appendices after the references are lettered.
+ * Returns { items, strong } (strong: the style is numbered or in capitals, so it finds more than the
+ * common names) or null when the text does not read as a paper.
+ */
+export function paperSections(pages) {
+  const lines = [];
+  pages.forEach((ls, page) => ls.forEach((l, line) => {
+    const h = headingParts(l.text);
+    if (h) lines.push({ ...h, page, line, size: l.size, upper: isUpper(h.name), text: l.text.trim(), word: paperWord(h.name) });
+  }));
+  const anchors = lines.filter((l) => l.word);
+  if (!anchors.some((a) => a.word === 'introduction') || !anchors.some((a) => ENDINGS.includes(a.word))) return null;
+  // The style most anchors share is the style of the paper's section headings.
+  // Capitals count in a plain style only: a numbered title may be an acronym ("3 CTXBENCH").
+  const key = (l) => `${l.size}|${l.kind === 'none' ? l.upper : '-'}|${l.kind}`;
+  const tally = new Map();
+  for (const a of anchors) tally.set(key(a), (tally.get(key(a)) || 0) + 1);
+  const style = [...tally].sort((a, b) => b[1] - a[1])[0][0];
+  const [size, upper, kind] = style.split('|');
+  const strong = kind !== 'none' || upper === 'true';
+  const start = anchors.find((a) => a.word === 'introduction');
+
+  const items = [];
+  let last = 0;
+  let appendix = false;
+  for (const l of lines) {
+    if (l.page < start.page || (l.page === start.page && l.line < start.line)) continue;
+    const sameLook = String(l.size) === size && (upper === '-' || String(l.upper) === upper);
+    let ok = false;
+    if (key(l) === style) {
+      // Numbered sections count up one at a time (a skipped number is allowed); a plain style takes
+      // only the common names unless it is in capitals.
+      ok = kind === 'none' ? (strong || Boolean(l.word)) : !appendix && l.num > last && l.num <= last + 2;
+      if (ok && kind !== 'none') last = l.num;
+    } else if (sameLook && l.word && (l.kind === 'none' || l.kind === kind)) {
+      ok = true; // References or Acknowledgments without a number
+    } else if (appendix && sameLook && l.letter) {
+      ok = true;
+    }
+    if (ok) {
+      items.push({ title: l.text, page: l.page, line: l.line, level: 1, num: kind === 'arabic' && l.kind === 'arabic' ? l.num : null });
+      if (['references', 'bibliography'].includes(l.word)) appendix = true;
+    }
+  }
+  // Numbered subsections ("3.1 Setup") under a numbered section.
+  if (kind === 'arabic') {
+    const subs = [];
+    pages.forEach((ls, page) => ls.forEach((l, line) => {
+      const m = /^(\d{1,2})\.(\d{1,2})\.?\s+(\S.*)$/.exec(l.text.trim());
+      if (m && l.text.length <= MAX_SECTION_CHARS && !/[.,;:]$/.test(l.text.trim()) && /^\p{Lu}/u.test(m[3])) subs.push({ sec: Number(m[1]), title: l.text.trim(), page, line, level: 2 });
+    }));
+    const placed = [];
+    for (const s of subs) {
+      const parent = [...items].reverse().find((it) => it.page < s.page || (it.page === s.page && it.line < s.line));
+      if (parent && parent.num === s.sec) placed.push(s);
+    }
+    items.push(...placed);
+    items.sort((a, b) => a.page - b.page || a.line - b.line);
+  }
+  return items.filter((i) => i.level === 1).length >= 2 ? { items, strong } : null;
 }
 
 /** The text of the contents pages, for the model. */

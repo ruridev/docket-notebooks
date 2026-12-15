@@ -4,7 +4,7 @@
 
 <p align="center">Summarize the books on your PC chapter by chapter, and read the notes.</p>
 
-docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown). It builds the contents and summarizes the book part by part with the model you choose: a model server on your PC through OpenCode or Hermes Agent, or Claude Code.
+docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown). It builds the contents and summarizes the book part by part with the model you choose: a local LLM on any OpenAI-compatible server, or Claude Code.
 
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
 - **Read as you go**: each part shows its notes as soon as they are done.
@@ -12,7 +12,7 @@ docket-notebooks is a local web app for studying. Add a book file from your PC (
 
 ## Getting started
 
-Needs Node.js 22.13+ on macOS, Windows or Linux, and Claude Code, OpenCode or Hermes Agent.
+Needs Node.js 22.13+ on macOS, Windows or Linux, and Claude Code or an OpenAI-compatible model server (llama-server, LM Studio, Ollama and the like).
 
 ```bash
 git clone https://github.com/ruridev/docket-notebooks.git
@@ -28,8 +28,7 @@ Open the link the server prints and create your account. Then set up a connectio
 - It listens on `127.0.0.1` only. Don't run it on a PC you share with other people.
 - It reads book files only from your home folder (or the folders you set), and never copies or changes them. Their text is kept in `data/`.
 - The text goes only to the model you set up. With Claude Code it goes to Anthropic, as with any Claude Code use.
-- OpenCode and Hermes Agent run in an OS sandbox on macOS and on Linux with bubblewrap. On Windows they run without one, and the page shows **No sandbox**.
-- Every run leaves a record with the book's text in it, and the app never deletes it ([run records](docs/setup.md#run-records)).
+- Every model call leaves a record with the book's text in it, and the app never deletes it ([run records](docs/setup.md#run-records)).
 
 Details: [docs/SECURITY.md](docs/SECURITY.md).
 
