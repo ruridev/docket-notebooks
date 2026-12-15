@@ -6,7 +6,7 @@
 //   - The schema also goes to the server as response_format (json_schema), so a server that can hold an answer to
 //     one can't write broken JSON in a long answer. A server that refuses it gets the call again without, and is not
 //     sent one again while the app runs.
-//   - Every call keeps a record: one JSONL file per call in the records folder (by default <data>/runs), the docket
+//   - Every call keeps a record: one JSONL file per call in the records folder (by default the workspace's runs/), the docket
 //     apps' common first line (with what was asked), then the server's answer. The app never removes them.
 //   - Errors: no server set, no answer, 404/502/503 -> infra (wait); a timeout, 504, 429 and other 5xx, an answer
 //     without JSON or cut off -> transient; other 4xx (a request the server refuses, such as too long a prompt) -> permanent.
@@ -28,10 +28,10 @@ export function onLoopback(baseUrl) {
   try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(baseUrl).hostname); } catch { return false; }
 }
 
-/** The records folder: the one in the settings (a leading ~ is the home folder), or <data>/runs. */
-export function localRunsDir(set = '') {
+/** The records folder: the one in the settings (a leading ~ is the home folder), or fallback (<data>/runs). */
+export function localRunsDir(set = '', fallback = path.join(DATA_DIR, 'runs')) {
   const s = String(set || '').trim();
-  if (!s) return path.join(DATA_DIR, 'runs');
+  if (!s) return fallback;
   return path.resolve(/^~(?=$|[\\/])/.test(s) ? path.join(os.homedir(), s.slice(1)) : s);
 }
 
@@ -116,10 +116,13 @@ function statusError(status, body) {
 const SCHEMA_REFUSED = /response_format|json_schema|grammar/i;
 const refused = new Set(); // `baseUrl model` of the servers that refused a schema
 
-/** connection: { baseUrl, runsDir }; the model comes from the summary method. */
+/**
+ * connection: { baseUrl, runsDir, defaultRunsDir }: defaultRunsDir is the records folder when the connection names
+ * none (the workspace's runs/). The model comes from the summary method.
+ */
 export function createLocal(connection, { model = '' } = {}) {
   const baseUrl = String(connection.baseUrl || '').replace(/\/+$/, '');
-  const runsDir = localRunsDir(connection.runsDir);
+  const runsDir = localRunsDir(connection.runsDir, connection.defaultRunsDir || undefined);
 
   async function check() {
     if (!baseUrl) throw new ProviderError('infra', 'no_server', 'no model server is set for this connection');

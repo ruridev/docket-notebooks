@@ -51,12 +51,12 @@ Saving a summary method says when a step skill doesn't fit its step. A book whos
 
 Skills are [Agent Skills](https://agentskills.io) folders. In **Settings › Skills**, pick where your own skills are read from and where **Copy to customise** puts a copy:
 
-- **The app**: `data/skills/`.
+- **The app**: the workspace's `skills/` (`data/workspaces/<id>/skills/`).
 - **Claude Code**: `~/.claude/skills/<name>/` (under `CLAUDE_CONFIG_DIR` when it is set).
 - **OpenCode**: `~/.config/opencode/skills/<name>/` (under `XDG_CONFIG_HOME` when it is set).
 - **Hermes Agent**: `<Hermes home>/skills/`, in any category folder. The Hermes home is `HERMES_HOME`, or `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on macOS and Linux.
 
-A skill is read from the picked place first, then from `data/skills/`, then from the app. A copy that can't be used, for example because a file is missing or its front matter is wrong, is passed over for the app's skill, and the skill's page in the settings says why.
+A skill is read from the picked place first, then from the workspace's `skills/`, then from the app. A copy that can't be used, for example because a file is missing or its front matter is wrong, is passed over for the app's skill, and the skill's page in the settings says why.
 
 `DOCKET_NOTEBOOKS_CLAUDE_DIR`, `DOCKET_NOTEBOOKS_HERMES_HOME` and `DOCKET_NOTEBOOKS_OPENCODE_CONFIG` (for `~/.config/opencode`) point the app at other folders.
 

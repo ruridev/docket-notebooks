@@ -201,7 +201,7 @@ export function readSkill(dir, from, name = path.basename(dir)) {
 
 export class Skills {
   /**
-   * appDir: the app's skills/, dataDir: data/skills, places: { claude, hermes, opencode } with each agent's
+   * appDir: the app's skills/, dataDir: the workspace's skills/, places: { claude, hermes, opencode } with each agent's
    * home folder (~/.claude, the Hermes home, OpenCode's config folder), where(): the place chosen in the
    * settings, installedFile: what the app put into each agent, to know an untouched copy.
    */

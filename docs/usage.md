@@ -33,11 +33,16 @@ Opening a summarized part shows its notes. Once summarized, parts and the book s
 
 When a skill a part was written with changes, the part is marked as written with an earlier version ([skills](skills.md#when-a-skill-changes)), and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them.
 
+## Workspaces
+
+A workspace is a separate world on one PC, for example work and personal: its own bookshelf, connections, summary methods, contents reading, skills and run records. The switcher in the middle of the header shows the current one, switches to another, and creates new ones. A new workspace can start with a copy of another one's settings; its books are not copied. The account, the theme, the language and the memory check are shared, and model calls run one at a time across all workspaces.
+
 ## Settings
 
+- **This workspace**: its name. Every other setting belongs to the current workspace, except those marked **All workspaces**.
 - **Summary methods**: connection, model, reasoning level, the step skill of each step (or one style for all), output language, and limits on context, answer length and time per call.
 - **Connections**: a local LLM with its model server address, or Claude Code with its command, and where run records go ([setup](setup.md#run-records)).
 - **Skills**: the skills and their files, **Copy to customise**, where your own skills are read from, whether the Claude Code plugin is installed, and buttons that install the app's skills into OpenCode and Hermes ([skills](skills.md)).
 - **Contents reading**: the connection and model that read contents pages, or none.
-- **Memory**: the free memory needed before each call to a model on this PC.
+- **Memory** (all workspaces): the free memory needed before each call to a model on this PC.
 - **Language**, **Theme**, **Account**.

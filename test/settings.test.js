@@ -82,7 +82,7 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.ok(got.skills.some((k) => k.name === 'docket-notebooks-study-notes'));
   assert.ok(got.memory.totalGB > 0);
   // Where each kind of connection keeps its run records: a local LLM in the app's data, Claude Code in its own home.
-  assert.equal(got.records.local, path.join(s.dataDir, 'runs').split(path.sep).join('/').replace(os.homedir().split(path.sep).join('/'), '~'));
+  assert.equal(got.records.local, path.join(s.dataDir, 'workspaces', 'default', 'runs').split(path.sep).join('/').replace(os.homedir().split(path.sep).join('/'), '~'));
   assert.match(got.records.claude, /\/projects\/[^/]*-claude-cwd$/);
   assert.deepEqual((await s.call('/api/methods')).data.methods, [{ id: 'm1', name: 'Study', description: '' }]);
   const check = (await s.call('/api/connections/check', { method: 'POST', body: { connection: settings.connections[0] } })).data;
@@ -117,14 +117,14 @@ test('a method takes for each step only a step skill that fits it, and keeps a s
   assert.deepEqual((await put({ ...STEPS, join: STEPS.part })).data.problem, { code: 'bad_input', input: 'part-text', want: 'part-inputs' });
   assert.equal((await put({ ...STEPS, book: 'docket-notebooks-overview-book' })).status, 200);
   // A skill written the old way, in data/skills: kept in a method saved with it, refused as a new pick.
-  const old = path.join(s.dataDir, 'skills', 'my-notes');
+  const old = path.join(s.dataDir, 'workspaces', 'default', 'skills', 'my-notes');
   fs.mkdirSync(old, { recursive: true });
   fs.writeFileSync(path.join(old, 'SKILL.md'), '---\nname: my-notes\ndescription: Mine.\nmetadata:\n  output: notes\n---\nBe brief.');
   for (const l of ['section', 'chunk', 'combine', 'book']) fs.writeFileSync(path.join(old, `${l}.md`), `Do ${l}.`);
   assert.deepEqual((await put({ ...STEPS, part: 'my-notes' })).data.problem, { code: 'legacy' });
   assert.equal((await s.call('/api/settings')).data.skills.find((k) => k.name === 'my-notes').layer, 'legacy');
   // A method saved before the layers with that skill, as the settings file has it: read with it in every step.
-  const skills = new Skills({ appDir: path.join(ROOT, 'skills'), dataDir: path.join(s.dataDir, 'skills') });
+  const skills = new Skills({ appDir: path.join(ROOT, 'skills'), dataDir: path.join(s.dataDir, 'workspaces', 'default', 'skills') });
   const file = path.join(tmpDir('settings'), 'settings.json');
   fs.writeFileSync(file, JSON.stringify({ connections: [conn], methods: [{ ...method, steps: undefined, skill: 'my-notes' }] }));
   const saved = new Settings(file);

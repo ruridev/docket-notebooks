@@ -8,6 +8,7 @@ docket-notebooks is a local web app for studying. Add a book file from your PC (
 
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
 - **Read as you go**: each part shows its notes as soon as they are done.
+- **Workspaces**: keep separate bookshelves and settings, for example for work and personal use.
 - **Your way of summarizing**: skills decide how the notes are written. Four styles come with the app, also as a Claude Code plugin, and you can copy and change any of them ([skills](docs/skills.md)).
 
 ## Getting started

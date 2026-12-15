@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Books } from '../server/books.js';
 import { Work } from '../server/work.js';
 import { Skills } from '../server/skills.js';
-import { Processor, MAX_TRIES } from '../server/processor.js';
+import { Processor, MAX_TRIES, newTurns } from '../server/processor.js';
 import { Runs } from '../server/runs.js';
 import { ProviderError } from '../server/providers/error.js';
 import { createFake } from '../server/providers/fake.js';
@@ -576,4 +576,26 @@ test('at start, units an earlier version failed for good for a missing skill wai
   const u = again.work.plan(app.id).units;
   assert.deepEqual([u[0].status, u[0].fail, u[0].tries], ['pending', undefined, 0]);
   assert.deepEqual([u[1].status, u[1].fail], ['failed', 'timeout']);
+});
+
+test('the processors of two workspaces take turns: never two steps at once', async () => {
+  const turns = newTurns();
+  let active = 0;
+  let most = 0;
+  const order = [];
+  const proc = (name) => Object.assign(Object.create(Processor.prototype), {
+    turns,
+    async stepOnce() {
+      active++;
+      most = Math.max(most, active);
+      order.push(name);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return { worked: true };
+    },
+  });
+  const [a, b] = [proc('a'), proc('b')];
+  await Promise.all([a.step(), b.step(), a.step(), b.step()]);
+  assert.equal(most, 1);
+  assert.deepEqual(order, ['a', 'b', 'a', 'b']);
 });

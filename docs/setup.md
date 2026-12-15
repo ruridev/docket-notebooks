@@ -57,7 +57,7 @@ Before each call to a local LLM on this PC (`127.0.0.1` or `localhost`), the app
 Every model call leaves a record with the prompt, including the book's text, and the answer:
 
 - **Claude Code**: its usual session files, in `~/.claude/projects/`, in the folder for `data/claude-cwd`.
-- **Local LLM**: one JSONL file per call in `data/runs/`: the request, then the server's answer.
+- **Local LLM**: one JSONL file per call in the workspace's `runs/` (`data/workspaces/<id>/runs/`): the request, then the server's answer.
 
 You can pick another folder for a local LLM connection in **Settings › Connections**. docket-notebooks never deletes a record; delete them yourself when you no longer need them. Claude Code removes its own sessions after `cleanupPeriodDays` (30 days unless set).
 

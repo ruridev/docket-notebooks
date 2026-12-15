@@ -10,7 +10,7 @@ Please report security problems privately through [GitHub's private vulnerabilit
 
 - **Reads** the book files you add, once, and only `.pdf`, `.txt`, `.md` and `.markdown` files in your home folder or the folders in `DOCKET_NOTEBOOKS_ROOTS`. Links are followed before the path is checked.
 - **Writes** in `data/`: the account, the settings, each book's text, contents, notes and attempts with the model's raw answers. Book files are never copied or changed.
-- **Leaves a record of every model call**: in `data/runs/` for a local LLM, and where Claude Code keeps its own sessions, with the prompts (including the book's text) and the answers. docket-notebooks never deletes them ([run records](setup.md#run-records)).
+- **Leaves a record of every model call**: in the workspace's folder under `data/workspaces/` for a local LLM, and where Claude Code keeps its own sessions, with the prompts (including the book's text) and the answers. docket-notebooks never deletes them ([run records](setup.md#run-records)).
 - **Sends** the books' text only to the model you set up. With a local LLM it goes to the model server in the connection. With Claude Code it goes to Anthropic, as with any Claude Code use. There is no telemetry.
 - **Agents' own files**: it never reads the agents' keys, history or settings. It never changes an agent's settings or installs the Claude Code plugin. It writes into an agent's skills folder only when you press **Copy to customise** or **Install in …**, and never over a skill you changed.
 

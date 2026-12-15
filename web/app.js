@@ -21,10 +21,15 @@ const apiToken = () => { try { return localStorage.getItem('docket-token') || '1
 // Signed out, or the cookie is valid but this browser has no token: drop the cookie so the page shows the sign-in form
 const signedOut = () => fetch('/api/auth/logout', { method: 'POST', headers: { [HEADER]: '1' } }).catch(() => {}).then(() => { location.reload(); return new Promise(() => {}); });
 
+// The workspace this page shows. Kept per browser; the server answers for its first workspace if unknown.
+const WS_KEY = 'docket-workspace';
+let workspaceId = (() => { try { return localStorage.getItem(WS_KEY) || ''; } catch { return ''; } })();
+let ws = null; // { workspace: { id, name }, workspaces: [{ id, name }] }
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
-    headers: { [HEADER]: apiToken(), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { [HEADER]: apiToken(), ...(workspaceId && { 'X-Docket-Workspace': workspaceId }), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (res.status === 401) return signedOut();
@@ -56,8 +61,58 @@ const route = () => {
   return { view: 'books' };
 };
 
-// The header's middle: what is open
-const setMid = (html = '') => { $('#hdrMid').innerHTML = html; };
+// The header's middle: the workspace switcher, then what is open in it
+const setMid = (html = '') => { $('#hdrMid').innerHTML = html ? `<span class="crumb-sep">/</span>${html}` : ''; };
+
+/** The switcher: this workspace, the others, and "Create workspace". Not rebuilt while open (that would lose the click). */
+function renderWorkspaces() {
+  const menu = $('#wsMenu');
+  menu.hidden = !ws;
+  if (!ws || menu.open) return;
+  menu.querySelector('summary').innerHTML = `<span>${esc(ws.workspace.name)}</span>`;
+  menu.querySelector('nav').innerHTML = ws.workspaces.map((w) => `<a data-ws="${esc(w.id)}" class="${w.id === ws.workspace.id ? 'on' : ''}">${esc(w.name)}</a>`).join('')
+    + `<hr><a data-ws-create>${esc(tr('ws_create'))}</a>`;
+}
+
+async function loadWorkspaces() {
+  const r = await api('/api/workspaces');
+  if (!r?.ok) return;
+  ws = r.data;
+  if (ws.workspace.id !== workspaceId) {
+    workspaceId = ws.workspace.id;
+    try { localStorage.setItem(WS_KEY, workspaceId); } catch { /* ignore */ }
+  }
+  renderWorkspaces();
+}
+
+// Each workspace is its own page: switching opens the other one's bookshelf (a book of this one is not there).
+function switchWorkspace(id) {
+  try { localStorage.setItem(WS_KEY, id); } catch { /* ignore */ }
+  location.hash = '';
+  location.reload();
+}
+
+function renderWsDialog() {
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('ws_create'))}" id="wsForm">
+    <div class="dlg-head"><h2>${esc(tr('ws_create'))}</h2></div>
+    <div class="dlg-body">
+      <p class="help">${esc(tr('ws_createHelp'))}</p>
+      <label class="field">${esc(tr('ws_name'))}<input id="wsName" maxlength="40" autocomplete="off" value="${esc(modal.name || '')}" ${modal.busy ? 'disabled' : ''}></label>
+      <label class="field">${esc(tr('ws_copyFrom'))}<select id="wsCopy" ${modal.busy ? 'disabled' : ''}>${opt('', tr('ws_copyNone'), modal.copyFrom || '')}${ws.workspaces.map((w) => opt(w.id, w.name, modal.copyFrom || '')).join('')}</select></label>
+      ${modal.error ? `<p class="note err">${esc(modal.error)}</p>` : ''}
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancel'))}</button>
+        <button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('ws_createBtn'))}</button></div>
+    </div></form></div>`;
+  if (!modal.busy) $('#wsName').focus();
+}
+
+async function submitWs() {
+  modal = { ...modal, name: $('#wsName').value, copyFrom: $('#wsCopy').value, busy: true, error: '' };
+  renderWsDialog();
+  const r = await api('/api/workspaces', { method: 'POST', body: { name: modal.name, copyFrom: modal.copyFrom } });
+  if (!r.ok) { modal = { ...modal, busy: false, error: tr(r.data?.error === 'workspace_name' ? 'err_workspace_name' : 'failed') }; return renderWsDialog(); }
+  switchWorkspace(r.data.workspace.id);
+}
 
 // ---------- book list ----------
 const bar = (p, done) => `<span class="bar${done ? ' done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total ? Math.round((p.done / p.total) * 100) : 0}%"></i></span>`;
@@ -311,6 +366,7 @@ function attemptsBody() {
 function renderDialog() {
   if (!modal) { $('#modal').innerHTML = ''; return; }
   if (modal.type === 'add') return renderAdd();
+  if (modal.type === 'ws') return renderWsDialog();
   const head = (title) => `<div class="dlg-head"><h2>${esc(title)}</h2><span class="grow"></span><button class="btn btn-sm" type="button" data-act="close">${esc(tr('close'))}</button></div>`;
   if (modal.type === 'attempts') {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg att-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('attempts'))}">${head(tr('attempts'))}<div class="dlg-body">${attemptsBody()}</div></section></div>`;
@@ -434,8 +490,8 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['methods', 'connections', 'tocReader', 'memory'];
+const PANES = [['workspace', 'nav_workspace'], ['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
+const SAVED_PANES = ['workspace', 'methods', 'connections', 'tocReader', 'memory'];
 // Panes that read the settings but have nothing to save
 const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
 // Reasoning levels each kind of connection takes ('' leaves it to the CLI).
@@ -479,7 +535,7 @@ let sd = null;
 async function loadSettings() {
   const r = await api('/api/settings');
   const st = r.data.settings;
-  sd = { ...r.data, sel: { method: st.methods[0]?.id || null, connection: st.connections[0]?.id || null }, models: {}, checks: {}, error: '', note: '' };
+  sd = { ...r.data, sel: { method: st.methods[0]?.id || null, connection: st.connections[0]?.id || null }, models: {}, checks: {}, error: '', note: '', wsName: ws?.workspace.name || '' };
 }
 
 const opt = (value, label, cur) => `<option value="${esc(value)}"${value === cur ? ' selected' : ''}>${esc(label)}</option>`;
@@ -685,7 +741,7 @@ function tocPane() {
 
 function memoryPaneHtml() {
   const m = sd.settings.memory;
-  return `<h3>${esc(tr('memoryPane'))}</h3>
+  return `<h3>${esc(tr('memoryPane'))} <span class="all-ws">${esc(tr('allWs'))}</span></h3><p class="help">${esc(tr('mem_allWs'))}</p>
     ${row(tr('mem_use'), `<label class="inline"><input type="checkbox" data-mem="enabled" ${m.enabled ? 'checked' : ''}>${esc(tr('mem_enabled'))}</label>`)}
     ${row(tr('f_minFree'), `<input data-mem="minAvailableGB" type="number" min="0" step="0.5" value="${esc(m.minAvailableGB)}">`)}
     ${row(tr('f_maxUsed'), `<input data-mem="maxUsedPercent" type="number" min="1" max="100" value="${esc(m.maxUsedPercent)}">`)}
@@ -696,7 +752,7 @@ function memoryPaneHtml() {
 function renderSettings(pane) {
   setMid();
   $('#hdrTools').innerHTML = '';
-  if (!PANES.some(([id]) => id === pane)) pane = 'methods';
+  if (!PANES.some(([id]) => id === pane)) pane = 'workspace';
   if ((SAVED_PANES.includes(pane) || READ_PANES.includes(pane)) && !sd) { $('#main').innerHTML = ''; loadSettings().then(() => renderSettings(pane)); return; }
   const cur = window.docketTheme.current();
   const cards = [['', 'tSystem', [PREVIEW.light, PREVIEW.dark]], ['light', 'tLight', [PREVIEW.light]], ['dark', 'tDark', [PREVIEW.dark]], ['green', 'tGreen', [PREVIEW.green]], ['g6', 'tPixel', [PREVIEW.g6]]]
@@ -707,7 +763,10 @@ function renderSettings(pane) {
       </span>`).join('')}</span>
       <span class="hint">${esc(tr(label))}</span></button>`).join('');
   const langs = Object.entries(LANGS).map(([id, label]) => `<button type="button" class="radio${lang === id ? ' on' : ''}" role="radio" aria-checked="${lang === id}" data-lang-pick="${id}"><span class="ring"></span>${esc(label)}</button>`).join('');
-  const body = pane === 'methods' ? methodsPane()
+  const body = pane === 'workspace'
+    ? `<h3>${esc(ws?.workspace.name || '')}</h3><p class="help">${esc(tr('ws_help'))}</p>
+      ${row(tr('ws_name'), `<input data-ws-name maxlength="40" value="${esc(sd.wsName)}">`)}`
+    : pane === 'methods' ? methodsPane()
     : pane === 'connections' ? connectionsPane()
     : pane === 'tocReader' ? tocPane()
     : pane === 'skills' ? skillsPane()
@@ -731,6 +790,13 @@ function renderSettings(pane) {
 async function saveSettings() {
   sd.error = '';
   sd.note = '';
+  // The workspace's name is saved with the rest; the header follows it.
+  if (ws && sd.wsName.trim() !== ws.workspace.name) {
+    const n = await api('/api/workspaces', { method: 'PUT', body: { id: ws.workspace.id, name: sd.wsName } });
+    if (!n.ok) { sd.error = tr(n.data?.error === 'workspace_name' ? 'err_workspace_name' : 'failed'); return renderSettings(route().pane); }
+    await loadWorkspaces();
+    sd.wsName = ws.workspace.name;
+  }
   const r = await api('/api/settings', { method: 'PUT', body: { settings: sd.settings } });
   if (!r.ok && r.data?.error === 'method_skill' && r.data.step) {
     sd.error = tr('err_s_method_step', { method: sd.settings.methods[r.data.at]?.name || '', step: tr(`step_${r.data.step}`), why: problemText(r.data.problem) });
@@ -800,6 +866,7 @@ function settingsAction(act) {
 // ---------- render ----------
 async function render() {
   $('#userName').textContent = user;
+  renderWorkspaces();
   $('#settingsLink').textContent = tr('settings');
   const r = route();
   if (r.view === 'settings') return renderSettings(r.pane);
@@ -822,8 +889,15 @@ async function render() {
 // ---------- events ----------
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('#userMenu')) $('#userMenu').open = false;
+  if (!e.target.closest('#wsMenu')) $('#wsMenu').open = false;
   const t = e.target.closest('button, a, [data-overlay]');
   if (!t) return;
+  if (t.closest('#wsMenu nav')) {
+    $('#wsMenu').open = false;
+    if (t.dataset.wsCreate !== undefined) { modal = { type: 'ws', name: '', copyFrom: '' }; return renderWsDialog(); }
+    if (t.dataset.ws && t.dataset.ws !== ws?.workspace.id) switchWorkspace(t.dataset.ws);
+    return;
+  }
   if (t.matches('[data-overlay]')) { if (e.target === t && !modal?.busy) { modal = null; renderDialog(); } return; }
   if (t.closest('#userMenu nav')) $('#userMenu').open = false;
   const d = t.dataset;
@@ -864,6 +938,7 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (sd && e.target.dataset.wsName !== undefined) { sd.wsName = e.target.value; sd.note = ''; return; }
   if (sd && e.target.dataset.skCopyName !== undefined) { sd.copyName = e.target.value; return; }
   if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false);
 });
@@ -874,6 +949,7 @@ document.addEventListener('change', (e) => {
 
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }
+  if (e.target.id === 'wsForm') { e.preventDefault(); if (!modal?.busy) submitWs(); }
   if (e.target.id === 'remakeForm') { e.preventDefault(); if (!modal?.busy) submitRemake(); }
   if (e.target.id === 'cancelForm') { e.preventDefault(); if (!modal?.busy) submitCancel(); }
   if (e.target.id === 'resumOldForm') { e.preventDefault(); if (!modal?.busy) submitResumOld(); }
@@ -889,5 +965,6 @@ window.addEventListener('hashchange', () => {
 (async () => {
   const r = await api('/api/auth');
   user = r.data.user || '';
+  if (user) await loadWorkspaces();
   render();
 })();

@@ -1,4 +1,4 @@
-// The settings page's data, in data/settings.json:
+// The settings page's data, in the workspace's settings.json (workspaces.js), but for memory, which is the PC's (app.json):
 //   connections  where summaries are written: { id, kind: 'local', name, baseUrl, runsDir } (a local LLM: an
 //                OpenAI-compatible server at baseUrl, such as http://127.0.0.1:8080/v1; runsDir: where each call's
 //                record goes, '' for <data>/runs) or { id, kind: 'claude', name, bin } (Claude Code; the command,
@@ -111,11 +111,25 @@ export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' 
   return { settings: out };
 }
 
-export class Settings {
+/** The settings every workspace shares (workspaces.js APP_KEYS): { memory }, in data/app.json. */
+export class AppSettings {
   constructor(file) {
     this.file = file;
     const saved = readJson(file, null);
+    this.value = { memory: { ...DEFAULTS.memory, ...saved?.memory } };
+  }
+
+  save(patch) { this.value = { ...this.value, ...patch }; writeJson(this.file, this.value); }
+}
+
+/** A workspace's settings; app: the AppSettings every workspace shares, whose memory it shows and saves. */
+export class Settings {
+  constructor(file, app = null) {
+    this.file = file;
+    this.app = app;
+    const saved = readJson(file, null);
     this.value = saved ? { ...structuredClone(DEFAULTS), ...saved, memory: { ...DEFAULTS.memory, ...saved.memory } } : structuredClone(DEFAULTS);
+    if (app) delete this.value.memory;
     // Register texts were once changed on the settings page; they are now edited in each skill's register.json.
     delete this.value.registers;
     // Methods saved before the layers name one skill: read as step skills, saved with them next time.
@@ -126,9 +140,15 @@ export class Settings {
     this.value.methods = this.value.methods.map((m) => (local.has(m.connection) && m.effort ? { ...m, effort: '' } : m));
   }
 
-  get() { return this.value; }
+  get() { return this.app ? { ...this.value, memory: this.app.value.memory } : this.value; }
 
-  save(value) { this.value = value; writeJson(this.file, value); }
+  save(value) {
+    if (!this.app) { this.value = value; writeJson(this.file, value); return; }
+    const { memory, ...own } = value;
+    if (memory) this.app.save({ memory });
+    this.value = own;
+    writeJson(this.file, own);
+  }
 
   /** The summary methods with their connection filled in, ready to start a book with. */
   methods() {
@@ -199,17 +219,18 @@ async function pluginState(settings, skills) {
 }
 
 /** Where each kind of connection keeps its run records, as the settings page shows them. */
-function recordPlaces() {
-  return { claude: shownPath(path.join(agentHomes().claude, 'projects', recordFolderOf(CLAUDE_WORK_DIR))), local: shownPath(localRunsDir('')) };
+function recordPlaces(runsDir) {
+  return { claude: shownPath(path.join(agentHomes().claude, 'projects', recordFolderOf(CLAUDE_WORK_DIR))), local: shownPath(runsDir) };
 }
 
 /**
  * GET /api/settings, PUT /api/settings, POST /api/connections/check (the models a connection's server has),
  * the skills: GET /api/skills/<name>, PUT /api/skills/place, POST /api/skills/<name>/copy, POST /api/skills/install,
  * POST /api/skills/install-as, GET /api/skills/plugin.
- * skills: server/skills.js; memoryNow: server/memory.js; makeConnection(connection): a provider for it.
+ * skills: server/skills.js; memoryNow: server/memory.js; makeConnection(connection): a provider for it;
+ * runsDir: where a local LLM connection with no folder of its own keeps its records.
  */
-export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) {
+export function settingsRoutes(settings, { skills, memoryNow, makeConnection, runsDir = localRunsDir('') }) {
   const setPlace = (place) => settings.save({ ...settings.get(), skillsFrom: place });
   // Each skill with its layer, input, output and the skills it uses, so the page offers each step only the step
   // skills that fit it.
@@ -222,7 +243,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection }) 
         skills: skillList(),
         skillPlaces: skillPlaces(skills, settings.get().skillsFrom),
         installs: installs(skills),
-        records: recordPlaces(),
+        records: recordPlaces(runsDir),
         memory: await memoryNow(),
       } };
     }

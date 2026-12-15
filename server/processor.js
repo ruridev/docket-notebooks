@@ -1,5 +1,6 @@
 // The processor: works through the plans one unit (one model call) at a time, for every book being
-// summarized, oldest start first. Nothing else calls a model, so there is never more than one call.
+// summarized, oldest start first. Each workspace has its own; they share one queue of turns (turns), so
+// the PC never makes more than one call at a time, whichever workspace it is for.
 //
 // Before each unit: the server breaker, then waitCheck (the memory check; it only delays the start of
 // a unit, a call that is running is never stopped), then the provider's own check.
@@ -21,6 +22,9 @@ import { estimateTokens } from './tokens.js';
 import { bookTextOf, findStray, fixCall } from './language.js';
 
 export const MAX_TRIES = 3;
+
+/** The queue the processors of every workspace take turns in: one step at a time on the whole PC. */
+export const newTurns = () => ({ tail: Promise.resolve() });
 /** Calls the language check may make for one unit before the unit is written again from the start. */
 export const FIX_ROUNDS = 2;
 
@@ -35,16 +39,16 @@ const JITTER = 0.2;
 export class Processor {
   /**
    * books: server/books.js, work: server/work.js, skills: server/skills.js,
-   * providerFor(method) -> provider, waitCheck(book, provider) -> null | { kind, ... } (why to wait).
+   * providerFor(method) -> provider, waitCheck(book, provider) -> null | { kind, ... } (why to wait),
+   * turns: { tail } shared by the processors of every workspace (newTurns()).
    */
-  constructor({ books, work, skills, providerFor, waitCheck = async () => null, now = () => Date.now(), rand = Math.random, log = console }) {
-    Object.assign(this, { books, work, skills, providerFor, waitCheck, now, rand, log });
+  constructor({ books, work, skills, providerFor, waitCheck = async () => null, turns = newTurns(), now = () => Date.now(), rand = Math.random, log = console }) {
+    Object.assign(this, { books, work, skills, providerFor, waitCheck, turns, now, rand, log });
     this.breaker = null; // { since, until, wait, code }
     this.waits = new Map(); // book id -> why its next unit has not started
     this.current = null; // { book, unit, ctrl, canceled } while a call runs
     this.running = false;
     this.wakeUp = null;
-    this.queue = Promise.resolve(); // steps run one after another, so calls can never overlap
     work.recover(books.list().map((b) => b.id));
     this.requeueMissingSkill();
   }
@@ -100,10 +104,10 @@ export class Processor {
     return { soonest };
   }
 
-  /** One unit, or the reason for not starting one: { worked } or { sleep }. Steps never overlap. */
+  /** One unit, or the reason for not starting one: { worked } or { sleep }. Steps of every processor never overlap. */
   step() {
-    const next = this.queue.then(() => this.stepOnce());
-    this.queue = next.catch(() => {});
+    const next = this.turns.tail.then(() => this.stepOnce());
+    this.turns.tail = next.catch(() => {});
     return next;
   }
 
