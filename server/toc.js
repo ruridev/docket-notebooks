@@ -44,11 +44,42 @@ export function textBetween(pages, start, end) {
   return out.join('\n');
 }
 
+const ABSTRACT = /^abstract(?:\s*[—–:.-]|$)/i; // "Abstract", "ABSTRACT", "Abstract—We ..."
+const REFERENCES = /^(?:(?:\d{1,2}|[IVX]{1,5})\.?\s+)?(references|bibliography|works cited)$/i;
+
+/**
+ * Parts of a paper its bookmarks often leave out, added to the outline items (flat, in reading order):
+ *   - the abstract before the first item (a line starting "Abstract"), which would otherwise be too
+ *     short to count as front matter and go unread;
+ *   - a references heading inside an item, so that the list is skipped instead of read with the
+ *     conclusion. It goes in at the depth of the item it is in, so it ends only that item.
+ */
+function addPaperParts(pages, flat) {
+  const lines = [];
+  pages.forEach((ls, page) => ls.forEach((l, line) => lines.push({ text: l.text.trim(), at: { page, line } })));
+  const abs = lines.find((l) => ABSTRACT.test(l.text) && before(l.at, flat[0].start));
+  const titles = new Set(flat.map((f) => norm(f.title)));
+  const inserts = [];
+  if (abs && !titles.has('abstract')) inserts.push({ title: 'Abstract', depth: 0, start: abs.at });
+  if (!flat.some((f) => isSkipTitle(f.title))) {
+    const ref = lines.filter((l) => REFERENCES.test(l.text) && !before(l.at, flat[0].start)).pop();
+    if (ref) {
+      const inside = [...flat].reverse().find((f) => !before(ref.at, f.start));
+      inserts.push({ title: ref.text, depth: inside.depth, start: ref.at });
+    }
+  }
+  for (const it of inserts) {
+    const i = flat.findIndex((f) => before(it.start, f.start));
+    flat.splice(i < 0 ? flat.length : i, 0, it);
+  }
+}
+
 export function buildToc(doc) {
   const { pages } = doc;
   const docEnd = { page: pages.length, line: 0 };
   // Where the contents come from: outline (PDF bookmarks), markdown (headings), contents (the book's contents
-  // page with headings, server/headings.js), headings (large type), or pages (groups, when nothing else works).
+  // page with headings, server/headings.js), headings (large type), sections (a paper's section headings),
+  // or pages (groups, when nothing else works).
   let source = doc.outlineSource || (doc.kind === 'pdf' ? 'outline' : 'markdown');
   // Outline items in reading order, with their depth; items without a place are left out
   // (their children move up to the item's parent).
@@ -69,6 +100,7 @@ export function buildToc(doc) {
     const group = doc.kind === 'pdf' ? PAGE_GROUP : PAGE_GROUP / 2;
     for (let p = 0; p < pages.length; p += group) flat.push({ title: '', label: { kind: doc.kind === 'pdf' ? 'pages' : 'part', from: p + 1, to: Math.min(p + group, pages.length) }, depth: 0, start: { page: p, line: 0 } });
   } else {
+    if (doc.kind === 'pdf') addPaperParts(pages, flat);
     const front = textBetween(pages, { page: 0, line: 0 }, flat[0].start);
     if (estimateTokens(front) >= FRONT_MIN_TOKENS) flat.unshift({ title: '', label: { kind: 'front' }, depth: 0, start: { page: 0, line: 0 } });
   }

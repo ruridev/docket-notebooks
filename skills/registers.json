@@ -1,7 +1,0 @@
-{
-  "notes": {
-    "default": "Register: impersonal written notes. Do not address the reader and do not use any polite, deferential or honorific sentence ending. Close every sentence in the shortest standard written form the output language uses for notes and memos. If the language marks sentence endings for politeness, choose the plain written level, and if it also has a nominalized ending conventionally used in notes, prefer that ending.",
-    "ko": "Register: Korean memo style (eumseum-che). End every sentence, in the lead and the closing too, with a nominalized ending: ~함, ~임, ~음, ~됨, ~있음, ~없음, ~수 있음. For example 줄인다 → 줄임, 습관이다 → 습관임, 많다 → 많음, 바뀌었다 → 바뀜, 보여 준다 → 보여 줌. Never end a sentence with ~합니다, ~입니다, ~한다 or ~이다. Hedges stay hedges: ~일 수 있음, ~와 관련이 있음.",
-    "ja": "Register: Japanese plain written style (de-aru). End sentences with である, だ or the plain form of the verb or adjective (〜する, 〜した, 〜ない). Never use です or ます. Do not end sentences with a bare noun. Do not put the original word, a reading or an explanation in parentheses after a term; write any explanation into the sentence."
-  }
-}

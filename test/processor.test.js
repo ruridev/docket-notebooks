@@ -7,9 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Books } from '../server/books.js';
 import { Work } from '../server/work.js';
-import { Skills } from '../server/skills.js';
-import { Processor, MAX_TRIES } from '../server/processor.js';
+import { Skills, filesAs } from '../server/skills.js';
+import { Processor, MAX_TRIES, newTurns } from '../server/processor.js';
 import { Runs } from '../server/runs.js';
+import { appSteps } from '../server/layers.js';
 import { ProviderError } from '../server/providers/error.js';
 import { createFake } from '../server/providers/fake.js';
 import { ROOT } from './helpers.js';
@@ -17,10 +18,10 @@ import { makePdf, words } from './pdf.js';
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${name}-`));
 const quiet = { error() {}, warn() {}, log() {} };
-const METHOD = { id: 'm', name: 'Test', description: '', connection: { kind: 'test' }, model: '', effort: '', skill: 'study-notes', language: 'en', contextTokens: 8192, maxOutputTokens: 1024, timeoutSec: 60 };
+const METHOD = { id: 'm', name: 'Test', description: '', connection: { kind: 'test' }, model: '', effort: '', steps: appSteps('study-notes'), language: 'en', contextTokens: 8192, maxOutputTokens: 1024, timeoutSec: 60 };
 
 /** A library with one two-chapter book started; provider is what the processor calls. */
-async function setup({ provider = createFake(), waitCheck, pages } = {}) {
+async function setup({ provider = createFake(), waitCheck, pages, skillsOpts = {} } = {}) {
   const lib = tmp('lib');
   const dataDir = path.join(tmp('data'), 'books');
   const file = path.join(lib, 'book.pdf');
@@ -28,12 +29,12 @@ async function setup({ provider = createFake(), waitCheck, pages } = {}) {
     pages: [{ lines: ['One', words(60, 1)] }, { lines: ['Two', words(60, 2)] }],
     outline: [{ title: 'One', page: 0 }, { title: 'Two', page: 1 }],
   }));
-  const books = new Books(dataDir, { roots: [lib] });
+  const books = new Books(dataDir);
   const { book } = await books.add(file);
   const clock = { t: Date.parse('2026-12-01T00:00:00Z') };
   const make = () => {
     const work = new Work(dataDir);
-    const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }]);
+    const skills = new Skills({ appDir: path.join(ROOT, 'skills'), ...skillsOpts });
     const processor = new Processor({ books, work, skills, providerFor: () => provider, waitCheck, now: () => clock.t, rand: () => 0.5, log: quiet });
     const runs = new Runs({ books, work, skills, processor, methods: () => [METHOD] });
     return { work, processor, runs };
@@ -59,7 +60,11 @@ test('every unit runs once, inputs before the parts made from them, and the book
   assert.match(seen[0], /<source>\nOne\n/);
   assert.match(seen[2], /Summary of One:\n<source>/);
   const r = app.work.result(app.id, units(app)[0].id);
-  assert.deepEqual([r.method, r.connection, r.skill, r.skillVersion, r.language, r.rev], ['Test', 'test', 'study-notes', 4, 'en', 1]);
+  const { hash } = new Skills({ appDir: path.join(ROOT, 'skills') }).compose('docket-notebooks-study-notes-part', 'part').recipe;
+  assert.deepEqual([r.method, r.connection, r.skill, r.skillFrom, r.uses, r.skillHash, r.levelHash, r.stepHash, r.language, r.rev],
+    ['Test', 'test', 'docket-notebooks-study-notes-part', 'app', ['docket-notebooks-study-notes'], hash.skill, hash.level, hash.step, 'en', 1]);
+  // The step's request carries the instructions of the skill it uses.
+  assert.match(seen[0], /^<skill name="docket-notebooks-study-notes" layer="function">\nYou write study notes/);
   assert.equal(app.work.attempts(app.id, units(app)[0].id)[0].ok, true);
   assert.deepEqual(app.runs.nodeStates(app.books.get(app.id)), { n1: 'done', n2: 'done', book: 'done' });
 });
@@ -103,9 +108,17 @@ test('a transient failure is tried again later; after the last try the part fail
   assert.equal(units(app)[2].status, 'pending');
   assert.equal(app.runs.state(app.books.get(app.id)), 'has_failures');
   assert.equal(app.work.attempts(app.id, u.id).length, MAX_TRIES);
+  assert.equal(app.runs.details(app.books.get(app.id)).failedUnits, 1);
   // Try again puts it back with its tries reset.
   assert.equal(app.runs.retry(app.id, 'n1').status, 200);
   assert.deepEqual([units(app)[0].status, units(app)[0].tries], ['pending', 0]);
+  assert.equal(app.runs.details(app.books.get(app.id)).failedUnits, 0);
+  // Trying all failed parts again does the same for every failed unit, and says how many.
+  for (const x of units(app).slice(0, 2)) Object.assign(x, { status: 'failed', tries: MAX_TRIES, fail: 'bad_output' });
+  const all = app.runs.retryFailed(app.id);
+  assert.deepEqual([all.status, all.body.count], [200, 2]);
+  assert.deepEqual(units(app).slice(0, 2).map((x) => [x.status, x.tries, x.fail]), [['pending', 0, undefined], ['pending', 0, undefined]]);
+  assert.equal(app.runs.retryFailed(app.id).status, 409);
 });
 
 test('an answer in the wrong shape counts as a transient failure, and the raw answer is kept', async () => {
@@ -191,6 +204,102 @@ test('notes in another language than the one asked for are tried again', async (
   assert.deepEqual([u.status, u.fail, u.tries], ['pending', 'wrong_language', 1]);
 });
 
+/** A provider that answers in Korean: notes with lead, and language-check calls with fix(items). */
+const korean = ({ lead, fix }) => {
+  const calls = [];
+  return { calls, provider: { ...createFake(), async call(c) {
+    calls.push(c);
+    const json = c.schema.required.includes('items')
+      ? { items: fix(c.user) }
+      : { title: '제목', lead: [lead], sections: [{ heading: '요점', points: [{ text: '한국어로 쓴 요점임', details: [] }] }], terms: [], closing: '' };
+    return { json, raw: JSON.stringify(json), model: 'm', usage: {} };
+  } } };
+};
+
+test('words in another script are written again by the language check, and the notes keep the rest', async () => {
+  const k = korean({ lead: '팀의 신뢰를留下来的 사람들이 지킴', fix: () => ['팀의 신뢰를 남은 사람들이 지킴'] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  const u = units(app)[0];
+  assert.equal(u.status, 'done');
+  assert.equal(k.calls.length, 2);
+  assert.equal(k.calls[1].skill, null);
+  assert.match(k.calls[1].user, /<source>\n팀의 신뢰를留下来的 사람들이 지킴\n<\/source>\nWords to put into Korean: 留下来的/);
+  const r = app.work.result(app.id, u.id);
+  assert.deepEqual(r.data.lead, ['팀의 신뢰를 남은 사람들이 지킴']);
+  assert.equal(r.data.sections[0].points[0].text, '한국어로 쓴 요점임');
+  assert.deepEqual(r.languageFixed, ['留下来的']);
+  assert.deepEqual(app.work.attempts(app.id, u.id).map((a) => [a.step || 'write', a.ok]), [['write', true], ['language', true]]);
+});
+
+test('words the language check can not fix make the part be written again from the start', async () => {
+  const k = korean({ lead: '팀의 신뢰를留下来的 사람들이 지킴', fix: (user) => [/<source>\n([^\n]*)/.exec(user)[1]] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  const u = units(app)[0];
+  assert.deepEqual([u.status, u.fail, u.tries], ['pending', 'mixed_language', 1]);
+  assert.equal(k.calls.length, 3);
+  assert.equal(app.work.result(app.id, u.id), null);
+});
+
+test('a short answer from the language check is not taken: the passage would lose content', async () => {
+  const k = korean({ lead: '팀의 신뢰를留下来的 사람들이 지킴', fix: () => ['팀'] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await app.processor.step();
+  assert.equal(units(app)[0].fail, 'mixed_language');
+});
+
+test('notes kept from before the language check have only their slips fixed, as a new version', async () => {
+  const k = korean({ lead: '팀의 신뢰를 남은 사람들이 지킴', fix: () => ['팀의 신뢰를 남은 사람들이 지킴'] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await runAll(app);
+  await app.processor.step();
+  assert.equal(app.books.get(app.id).status, 'done');
+  // Notes written before the check: a slip in the saved result, the unit not yet counted.
+  const u = units(app)[0];
+  const saved = app.work.result(app.id, u.id);
+  app.work.saveResult(app.id, u.id, { ...saved, data: { ...saved.data, lead: ['팀의 신뢰를留下来的 사람들이 지킴'] } });
+  delete u.mixed;
+  const book = app.books.get(app.id);
+  assert.equal(app.runs.details(book).mixedUnits, 1);
+  assert.deepEqual(app.runs.fixLanguage(app.id).body, { units: 1 });
+  assert.equal(app.books.get(app.id).status, 'running');
+  const before = k.calls.length;
+  await runAll(app);
+  await app.processor.step();
+  assert.equal(k.calls.length, before + 1);
+  assert.equal(k.calls.at(-1).skill, null);
+  const r = app.work.result(app.id, u.id);
+  assert.deepEqual([r.rev, r.data.lead, r.languageFixed, r.skill, r.title], [3, ['팀의 신뢰를 남은 사람들이 지킴'], ['留下来的'], saved.skill, saved.title]);
+  assert.deepEqual([u.status, u.mixed, u.fixLanguage], ['done', 0, undefined]);
+  assert.equal(app.books.get(app.id).status, 'done');
+  assert.equal(app.runs.details(app.books.get(app.id)).mixedUnits, 0);
+  assert.equal(app.runs.fixLanguage(app.id).status, 409);
+});
+
+test('slips the check can not fix in kept notes stay counted, and the notes are not written again', async () => {
+  const k = korean({ lead: '팀의 신뢰를 남은 사람들이 지킴', fix: (user) => [/<source>\n([^\n]*)/.exec(user)[1]] });
+  const app = await setup({ provider: k.provider });
+  app.books.update(app.id, (b) => { b.method.language = 'ko'; });
+  await runAll(app);
+  await app.processor.step();
+  const u = units(app)[0];
+  const saved = app.work.result(app.id, u.id);
+  app.work.saveResult(app.id, u.id, { ...saved, data: { ...saved.data, lead: ['팀의 신뢰를留下来的 사람들이 지킴'] } });
+  delete u.mixed;
+  app.runs.fixLanguage(app.id);
+  const before = k.calls.length;
+  await runAll(app);
+  assert.equal(k.calls.length, before + 2);
+  assert.ok(k.calls.slice(before).every((c) => c.schema.required.includes('items')));
+  assert.deepEqual([u.status, u.mixed], ['done', 1]);
+  assert.equal(app.work.result(app.id, u.id).rev, 2);
+});
+
 test('a done part shows its summary; writing it again keeps it on show, takes the reason as a hint and makes a new version', async () => {
   const seen = [];
   const fake = createFake();
@@ -220,11 +329,11 @@ test('a done part shows its summary; writing it again keeps it on show, takes th
   assert.ok(Date.parse(log[0].at) >= Date.parse(log[1].at));
 });
 
-test('a part written with an earlier version of the skill is marked old', async () => {
+test('a part written with other instructions than the skill has now is marked old', async () => {
   const app = await setup();
   await runAll(app);
   const plan = app.work.plan(app.id);
-  plan.units[0].skillVersion = 0;
+  plan.units[0].skillHash = 'edited-since';
   assert.equal(app.runs.nodeStates(app.books.get(app.id)).n1, 'old');
   assert.equal(app.runs.nodeStates(app.books.get(app.id)).n2, 'done');
 });
@@ -237,7 +346,7 @@ test('writing the old parts again redoes them and everything above them, parts f
   await runAll(app);
   await app.processor.step();
   const plan = app.work.plan(app.id);
-  plan.units[0].skillVersion = 0; // n1 was written with an older skill
+  plan.units[0].skillHash = 'edited-since'; // n1 was written before the skill was edited
   assert.equal(app.runs.details(app.books.get(app.id)).oldUnits, 2);
   order.length = 0;
   assert.deepEqual(app.runs.resummarizeOld(app.id).body, { units: 2 });
@@ -304,7 +413,7 @@ test('the book list says when a book has parts that can be summarized again', as
   // The list hands over the summary fields of each book, as Books.list() gives them.
   const row = () => app.runs.describe(app.books.list().find((b) => b.id === app.id));
   assert.equal(row().hasOld, false);
-  app.work.plan(app.id).units[0].skillVersion = 0;
+  app.work.plan(app.id).units[0].skillHash = 'edited-since';
   assert.equal(row().hasOld, true);
 });
 
@@ -314,7 +423,8 @@ test('making the contents again on a started book throws its summaries away and 
   await app.processor.step();
   assert.equal(app.books.get(app.id).status, 'done');
   // A reader that now finds nothing new: the bookmarks give the same two chapters.
-  assert.equal((await app.runs.remakeContents(app.id)).status, 200);
+  const r = await app.runs.remakeContents(app.id);
+  assert.deepEqual([r.status, r.body.same], [200, true]);
   const b = app.books.get(app.id);
   assert.deepEqual([b.status, b.method, b.startedAt], ['draft', undefined, undefined]);
   assert.equal(app.work.plan(app.id), null);
@@ -353,16 +463,14 @@ test('notes written with register text changed since are old, and so are their p
   assert.equal(app.runs.node(app.id, 'n1').body.old, true);
 });
 
-test('a level file with a newer version marks only the notes that level wrote as old', async () => {
+test('a level file changed since marks only the notes that level wrote as old', async () => {
   const app = await setup();
   await runAll(app);
   await app.processor.step();
   const book = app.books.get(app.id);
   const units = app.work.plan(app.id).units;
-  assert.deepEqual(units.map((u) => [u.kind, u.levelVersion]), [['section', 1], ['section', 1], ['book', 2]]);
-  assert.equal(app.work.result(app.id, units[2].id).levelVersion, 2);
-  // The book summary was written with book.md version 1: only it is old.
-  units[2].levelVersion = 1;
+  // The book summary was written with another book.md: only it is old.
+  units[2].levelHash = 'edited-since';
   assert.deepEqual(app.runs.nodeStates(book), { n1: 'done', n2: 'done', book: 'old' });
   assert.deepEqual(app.runs.oldUnits(book, app.work.plan(app.id)).map((u) => u.kind), ['book']);
 });
@@ -408,4 +516,59 @@ test('the book summary also gives the book title in the summary language, shown 
   const book = app.books.get(app.id);
   assert.match(seen.at(-1).user, new RegExp(`title of this book, ${JSON.stringify(book.title)}`));
   assert.equal(app.runs.describe(book).localTitle, 'Local Book');
+});
+
+test('the provider is told which skill writes the notes and where it was read from', async () => {
+  const skillsSeen = [];
+  const fake = createFake();
+  const provider = { ...fake, async call(c) { skillsSeen.push(`${c.skill.name}@${c.skill.from}:${fs.existsSync(path.join(c.skill.dir, 'SKILL.md'))}`); return fake.call(c); } };
+  // Claude Code's skills folder with a copy of every app skill, picked as the place skills are read from
+  const claude = tmp('claude');
+  for (const name of fs.readdirSync(path.join(ROOT, 'skills'))) {
+    const dest = path.join(claude, 'skills', `docket-notebooks-${name}`);
+    fs.mkdirSync(dest, { recursive: true });
+    for (const [f, t] of Object.entries(filesAs(path.join(ROOT, 'skills', name), `docket-notebooks-${name}`, null, { app: true }))) fs.writeFileSync(path.join(dest, f), t);
+  }
+  await runAll(await setup({ provider, skillsOpts: { places: { claude }, where: () => 'claude' } }));
+  const seenSteps = ['docket-notebooks-study-notes-part', 'docket-notebooks-study-notes-book'];
+  assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@claude:true`));
+  skillsSeen.length = 0;
+  await runAll(await setup({ provider }));
+  assert.deepEqual([...new Set(skillsSeen)], seenSteps.map((n) => `${n}@app:true`));
+});
+
+test('a book whose skill is not there waits, without failing, and goes on once the skill is back', async () => {
+  const app = await setup();
+  const steps = app.books.get(app.id).method.steps;
+  app.books.update(app.id, (b) => { b.method.steps = { ...steps, part: 'docket-notebooks-gone' }; });
+  const r = await runAll(app);
+  assert.ok(!r.worked);
+  assert.ok(units(app).every((u) => u.status === 'pending' && !u.fail && u.tries === 0));
+  assert.deepEqual(app.processor.waits.get(app.id), { kind: 'skill', skill: 'docket-notebooks-gone', step: 'part' });
+  assert.equal(app.runs.state(app.books.get(app.id)), 'server_wait');
+  app.books.update(app.id, (b) => { b.method.steps = steps; });
+  await runAll(app);
+  assert.ok(units(app).every((u) => u.status === 'done'));
+});
+
+test('the processors of two workspaces take turns: never two steps at once', async () => {
+  const turns = newTurns();
+  let active = 0;
+  let most = 0;
+  const order = [];
+  const proc = (name) => Object.assign(Object.create(Processor.prototype), {
+    turns,
+    async stepOnce() {
+      active++;
+      most = Math.max(most, active);
+      order.push(name);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return { worked: true };
+    },
+  });
+  const [a, b] = [proc('a'), proc('b')];
+  await Promise.all([a.step(), b.step(), a.step(), b.step()]);
+  assert.equal(most, 1);
+  assert.deepEqual(order, ['a', 'b', 'a', 'b']);
 });

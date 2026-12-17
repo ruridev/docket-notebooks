@@ -4,18 +4,18 @@
 
 <p align="center">Summarize the books on your PC chapter by chapter, and read the notes.</p>
 
-docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown): it reads the text once, builds the contents from the PDF's bookmarks or, when there are none, from the book's own contents page and headings, and summarizes it part by part with the language model you choose: a model server on your PC (llama.cpp's llama-server, Ollama, LM Studio and others) or Claude Code.
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/github/license/ruridev/docket-notebooks" alt="License: MIT"></a></p>
+
+docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown). It builds the contents and summarizes the book part by part with the model you choose: a local LLM on any OpenAI-compatible server, or Claude Code.
 
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
-- **Bottom up**: long parts are read in pieces, chapters are written from their sections, and the book summary comes last. One model call at a time, and only while enough memory is free.
-- **Read as you go**: each part shows its notes as soon as they are done, with every attempt and its raw answer one click away.
-- **Your way of summarizing**: summary methods pair a model with a skill, a set of prompts for how the notes are written. Four skills come with the app, and you can add your own.
-
-Everything runs on your machine. The book file itself is never copied or changed, and nothing is sent anywhere except to the model you set up.
+- **Read as you go**: each part shows its notes as soon as they are done.
+- **Workspaces**: keep separate bookshelves and settings, for example for work and personal use.
+- **Your way of summarizing**: skills decide how the notes are written. Four styles come with the app, also as a Claude Code plugin, and you can copy and change any of them ([skills](docs/skills.md)).
 
 ## Getting started
 
-Needs Node.js 22.13+ on macOS, Windows or Linux.
+Needs Node.js 22.13+ on macOS, Windows or Linux, and Claude Code or an OpenAI-compatible model server (llama-server, LM Studio, Ollama and the like).
 
 ```bash
 git clone https://github.com/ruridev/docket-notebooks.git
@@ -24,21 +24,24 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:4630 and create your account. Details: [docs/setup.md](docs/setup.md).
+Open the link the server prints and create your account. Add a book, then press **Connect an AI** on its page. Details: [docs/setup.md](docs/setup.md).
 
-## Security
+## Before you use it
 
-docket-notebooks listens on `127.0.0.1` only and keeps the text of your books in `data/`, readable by your user only. It reads book files only from your home folder (or the folders in `DOCKET_NOTEBOOKS_ROOTS`), and talks to model servers on this PC only. Don't run it on a PC you share with other people.
+- It listens on `127.0.0.1` only. Don't run it on a PC you share with other people.
+- It reads only the book files you pick, and never changes them. Their text is kept in `data/`.
+- The text goes only to the model you set up. With Claude Code it goes to Anthropic, as with any Claude Code use.
+- Every model call leaves a record with the book's text in it, and the app never deletes it ([run records](docs/setup.md#run-records)).
 
-A summary method that uses [Claude Code](https://claude.com/claude-code) sends the book's text to the Claude Code CLI on your PC (`claude`), with no tools, so it cannot read or change files. The text then goes to Anthropic as with any Claude Code use. A method that uses a model server on this PC keeps the text on this PC. Details: [docs/SECURITY.md](docs/SECURITY.md).
+Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Documentation
 
-- [Setup](docs/setup.md): requirements, first run, options, troubleshooting
-- [Usage](docs/usage.md): adding books, contents, summary methods, reading
-- [Skills](docs/skills.md): how the notes are written, and writing your own skill
-- [Security](docs/SECURITY.md): what docket-notebooks reads, writes and sends, and how to report a vulnerability
-- [Development](docs/development.md): tests
+- [Setup](docs/setup.md): requirements, first run, options, run records, troubleshooting
+- [Usage](docs/usage.md): adding a book, contents, summarizing, reading, workspaces, settings
+- [Skills](docs/skills.md): the Claude Code plugin, changing a skill, how a skill is written
+- [Security](docs/SECURITY.md): what docket-notebooks reads and sends, and how to report a vulnerability
+- [Development](docs/development.md): tests and where to start reading
 
 ## License
 

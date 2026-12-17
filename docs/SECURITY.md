@@ -8,21 +8,26 @@ Please report security problems privately through [GitHub's private vulnerabilit
 
 ## What docket-notebooks reads, writes and sends
 
-- **Reads** the book files you add, once, and only from your home folder or the folders in `DOCKET_NOTEBOOKS_ROOTS`. A path is resolved (links followed) before it is checked, and only `.pdf`, `.txt`, `.md` and `.markdown` files are taken. After that the API takes book ids, never paths.
-- **Writes** only in `data/`: the account, the settings, each book's text, contents, plan, notes and attempts (with the model's raw answers). The book files themselves are never copied or changed.
-- **Sends** the text of your books to the model you set up, and to nothing else:
-  - a local model server is called at an address on this PC only (`127.0.0.1`, `localhost` or `[::1]`); other addresses are refused;
-  - Claude Code runs as `claude -p` on this PC, which sends the prompt to Anthropic as Claude Code always does.
-
-  There is no telemetry.
+- **Reads** only the book files you pick in the browser's file dialog, once, and only `.pdf`, `.txt`, `.md` and `.markdown` files. The page sends the file to the server, which reads it from a temporary copy in `data/` and deletes the copy right after. The server never opens a path on your PC for a book.
+- **Writes** in `data/`: the account, the settings, each book's text, contents, notes and attempts with the model's raw answers. Book files on your PC are never changed. Deleting a book removes all of this for it, but not its run records.
+- **Leaves a record of every model call**: in the workspace's folder under `data/workspaces/` for a local LLM, and where Claude Code keeps its own sessions, with the prompts (including the book's text) and the answers. docket-notebooks never deletes them ([run records](setup.md#run-records)).
+- **Sends** the books' text only to the model you set up. With a local LLM it goes to the model server in the connection. With Claude Code it goes to Anthropic, as with any Claude Code use. There is no telemetry.
+- **Agents' own files**: it never reads the agents' keys, history or settings. It never changes an agent's settings or installs the Claude Code plugin. It writes into an agent's skills folder only when you press **Copy to customise** or **Install in …**, and never over a skill you changed.
 
 ## What docket-notebooks protects
 
-- The page and the API listen on `127.0.0.1` only, so they cannot be reached from another device.
-- The API checks the `Host` header (against DNS rebinding), the `Origin` header and a custom `X-Docket-Notebooks` header to reject requests from other web pages, and needs the signed-in session and its API token. Only the pages in `DOCKET_FRAME_ANCESTORS` (by default `http://localhost:4600`) may show it in a frame.
-- `data/` is created with mode 0700 and its files with 0600 (owner only); on Windows it gets an access list for your user only (`icacls`). A program running as your user can still read it, so this is no defense against malware on your account. Don't run docket-notebooks on a PC you share with other people.
-- PDFs are read by PDF.js in a separate process with a memory cap and a time limit, with scripts off, so a huge or broken file can't stall the server.
-- Claude Code is run with an argument list (no shell), in an empty folder of its own, with no tools, no MCP servers, no project settings and no skills or commands, and with the book's text on stdin.
-- The book's text and earlier notes go to the model between `<source>` markers, as data the prompts say not to follow. A model can still be misled by text written to do that; the worst it can do here is write wrong notes, since it has no tools and nothing it writes is run.
-- The page draws notes and raw answers as text, never as HTML. Scripts load only from docket-notebooks itself (`Content-Security-Policy`).
-- Error responses never include file paths or stack traces; those stay in the server's own output.
+- The page and the API listen on `127.0.0.1` only. The API checks the `Host` and `Origin` headers, needs a custom header, the signed-in session and its API token, and can't be shown in a frame on another page.
+- `data/` is readable by your user only. Any program running as your user can still read it, so this is no defense against malware on your account. Don't run docket-notebooks on a PC you share with other people.
+- PDFs are read in a separate process with a memory cap, a time limit and scripts off, so a huge or broken file can't stall the server.
+- Notes and raw answers are drawn as text, never as HTML, and scripts load only from docket-notebooks itself.
+- Error responses don't include file paths or stack traces.
+- Claude Code runs with no tools, no MCP servers and no `CLAUDE.md` files, in the app's own folder.
+- A local LLM is called over HTTP only. No agent or other program runs, so the model has no tools at all.
+
+## What to set
+
+- To keep the books' text on this PC, use a local LLM whose model server runs on this PC.
+
+## What a run can still do
+
+The book's text goes to the model marked as data the prompts say not to follow. A book written to mislead a model can still make it write wrong notes. With the limits above it can't do more: it has no tools, and nothing it writes is run.

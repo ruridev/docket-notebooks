@@ -21,10 +21,15 @@ const apiToken = () => { try { return localStorage.getItem('docket-token') || '1
 // Signed out, or the cookie is valid but this browser has no token: drop the cookie so the page shows the sign-in form
 const signedOut = () => fetch('/api/auth/logout', { method: 'POST', headers: { [HEADER]: '1' } }).catch(() => {}).then(() => { location.reload(); return new Promise(() => {}); });
 
+// The workspace this page shows. Kept per browser; the server answers for its first workspace if unknown.
+const WS_KEY = 'docket-workspace';
+let workspaceId = (() => { try { return localStorage.getItem(WS_KEY) || ''; } catch { return ''; } })();
+let ws = null; // { workspace: { id, name }, workspaces: [{ id, name }] }
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
-    headers: { [HEADER]: apiToken(), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { [HEADER]: apiToken(), ...(workspaceId && { 'X-Docket-Workspace': workspaceId }), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (res.status === 401) return signedOut();
@@ -44,7 +49,7 @@ function toast(text) {
 let user = '';
 let books = null; // [{ id, title, status }]
 let book = null; // the open book: { id, title, status, toc }
-let modal = null; // { type: 'add', busy, error }
+let modal = null; // { type: 'add', busy, files } and the other dialogs
 let methods = null; // [{ id, name, description }]
 const ui = { node: null, method: null, startError: '', loaded: null, summary: null };
 
@@ -56,10 +61,63 @@ const route = () => {
   return { view: 'books' };
 };
 
+// The header's middle: the workspace switcher, then what is open in it
+const setMid = (html = '') => { $('#hdrMid').innerHTML = html ? `<span class="crumb-sep">/</span>${html}` : ''; };
+
+/** The switcher: this workspace, the others, and "Create workspace". Not rebuilt while open (that would lose the click). */
+function renderWorkspaces() {
+  const menu = $('#wsMenu');
+  menu.hidden = !ws;
+  if (!ws || menu.open) return;
+  menu.querySelector('summary').innerHTML = `<span>${esc(ws.workspace.name)}</span>`;
+  menu.querySelector('nav').innerHTML = ws.workspaces.map((w) => `<a data-ws="${esc(w.id)}" class="${w.id === ws.workspace.id ? 'on' : ''}">${esc(w.name)}</a>`).join('')
+    + `<hr><a data-ws-create>${esc(tr('ws_create'))}</a>`;
+}
+
+async function loadWorkspaces() {
+  const r = await api('/api/workspaces');
+  if (!r?.ok) return;
+  ws = r.data;
+  if (ws.workspace.id !== workspaceId) {
+    workspaceId = ws.workspace.id;
+    try { localStorage.setItem(WS_KEY, workspaceId); } catch { /* ignore */ }
+  }
+  renderWorkspaces();
+}
+
+// Each workspace is its own page: switching opens the other one's bookshelf (a book of this one is not there).
+function switchWorkspace(id) {
+  try { localStorage.setItem(WS_KEY, id); } catch { /* ignore */ }
+  location.hash = '';
+  location.reload();
+}
+
+function renderWsDialog() {
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('ws_create'))}" id="wsForm">
+    <div class="dlg-head"><h2>${esc(tr('ws_create'))}</h2></div>
+    <div class="dlg-body">
+      <p class="help">${esc(tr('ws_createHelp'))}</p>
+      <label class="field">${esc(tr('ws_name'))}<input id="wsName" maxlength="40" autocomplete="off" value="${esc(modal.name || '')}" ${modal.busy ? 'disabled' : ''}></label>
+      <label class="field">${esc(tr('ws_copyFrom'))}<select id="wsCopy" ${modal.busy ? 'disabled' : ''}>${opt('', tr('ws_copyNone'), modal.copyFrom || '')}${ws.workspaces.map((w) => opt(w.id, w.name, modal.copyFrom || '')).join('')}</select></label>
+      ${modal.error ? `<p class="note err">${esc(modal.error)}</p>` : ''}
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancel'))}</button>
+        <button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('ws_createBtn'))}</button></div>
+    </div></form></div>`;
+  if (!modal.busy) $('#wsName').focus();
+}
+
+async function submitWs() {
+  modal = { ...modal, name: $('#wsName').value, copyFrom: $('#wsCopy').value, busy: true, error: '' };
+  renderWsDialog();
+  const r = await api('/api/workspaces', { method: 'POST', body: { name: modal.name, copyFrom: modal.copyFrom } });
+  if (!r.ok) { modal = { ...modal, busy: false, error: tr(r.data?.error === 'workspace_name' ? 'err_workspace_name' : 'failed') }; return renderWsDialog(); }
+  switchWorkspace(r.data.workspace.id);
+}
+
 // ---------- book list ----------
 const bar = (p, done) => `<span class="bar${done ? ' done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total ? Math.round((p.done / p.total) * 100) : 0}%"></i></span>`;
 function renderBooks() {
-  $('#hdrMid').innerHTML = '';
+  setMid();
   $('#hdrTools').innerHTML = `<button class="btn btn-primary" type="button" data-act="add">+ ${esc(tr('addBook'))}</button>`;
   const main = $('#main');
   if (!books) { main.innerHTML = ''; return; }
@@ -96,6 +154,8 @@ function treeHtml(nodes) {
 /** Why the book's next part has not started, in one sentence. */
 function waitText(w) {
   if (!w) return '';
+  if (w.kind === 'skill' && w.problem) return tr('w_skill_bad', { name: w.skill, step: tr(`step_${w.step}`), why: problemText(w.problem) });
+  if (w.kind === 'skill') return tr('w_skill', { name: w.skill });
   if (w.kind === 'server') return tr('w_server', { time: new Date(w.until).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) });
   if (w.kind === 'memory' && w.need != null) return tr('w_memory', { free: w.free, need: w.need });
   if (w.kind === 'memory') return tr('w_memory_pct', { used: w.used, max: w.max });
@@ -191,7 +251,7 @@ function startPane() {
   </div>
   <div class="start"><h2>${esc(tr('startTitle'))}</h2>
     ${list.length ? `<div class="radios" role="radiogroup">${list.map((m) => `<button type="button" class="radio${ui.method === m.id ? ' on' : ''}" role="radio" aria-checked="${ui.method === m.id}" data-method="${esc(m.id)}"><span class="ring"></span><span><b>${esc(m.name)}</b>${m.description ? `<span class="desc">${esc(m.description)}</span>` : ''}</span></button>`).join('')}</div>`
-    : `<p class="muted">${esc(tr('noMethods'))}</p><p><a class="btn" href="#settings/methods">${esc(tr('toSettings'))}</a></p>`}
+    : setupCard()}
     ${ui.startError ? `<p class="note err">${esc(ui.startError)}</p>` : ''}
     ${list.length ? `<button class="btn btn-primary" type="button" data-act="start" ${ui.method ? '' : 'disabled'}>${esc(tr('start'))}</button>` : ''}</div>`;
 }
@@ -199,8 +259,10 @@ function startPane() {
 function renderBook() {
   const main = $('#main');
   $('#hdrTools').innerHTML = '';
-  if (!book) { $('#hdrMid').innerHTML = ''; main.innerHTML = ''; return; }
-  $('#hdrMid').innerHTML = `<span class="cur-name">${bookName(book)}</span>`;
+  if (!book) { setMid(); main.innerHTML = ''; return; }
+  setMid(`<span class="cur-name">${bookName(book)}</span>`);
+  const del = `<button class="btn" type="button" data-act="deleteAsk">${esc(tr('deleteBook'))}</button>`;
+  $('#hdrTools').innerHTML = del;
   if (book.status === 'unreadable') {
     main.innerHTML = `<div class="page"><p class="empty">${esc(tr('unreadable'))}</p></div>`;
     return;
@@ -209,8 +271,10 @@ function renderBook() {
     $('#hdrTools').innerHTML = `${book.progress ? bar(book.progress, book.status === 'done') : ''}
       ${book.status === 'running' ? `<button class="btn" type="button" data-act="pause">${esc(tr('pause'))}</button>` : ''}
       ${book.status === 'paused' ? `<button class="btn" type="button" data-act="resume">${esc(tr('resume'))}</button>` : ''}
+      ${book.failedUnits ? `<button class="btn" type="button" data-act="retryFailed">${esc(tr('retryFailed'))}</button>` : ''}
       ${book.oldUnits ? `<button class="btn" type="button" data-act="resumOld">${esc(tr('resumOld'))}</button>` : ''}
-      ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}`;
+      ${book.mixedUnits ? `<button class="btn" type="button" data-act="fixLanguage" title="${esc(tr('fixLanguageHelp'))}">${esc(tr('fixLanguage'))}</button>` : ''}
+      ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}${del}`;
   }
   if (started() && !ui.node) ui.node = 'book';
   const bookRow = started() ? `<ul class="tree"><li><button type="button" class="node top${ui.node === 'book' ? ' sel' : ''}" data-node="book"><span class="dot ${esc(book.nodes.book || '')}"></span><span class="t">${esc(tr('bookSummary'))}</span></button></li></ul>` : '';
@@ -249,6 +313,24 @@ async function bookAction(path, body) {
   renderBook();
 }
 
+// Every failed part back in line at once, saying how many units went back.
+async function retryFailed() {
+  ui.loaded = null;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/retry-failed`, { method: 'POST' });
+  toast(r.ok ? tr('retriedFailed', { n: r.data.count }) : tr('failed'));
+  await loadBook(book.id);
+  renderBook();
+}
+
+// The parts with words in other languages go through the language check again, saying how many.
+async function fixLanguage() {
+  ui.loaded = null;
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}/fix-language`, { method: 'POST' });
+  toast(r.ok ? tr('fixLanguageStarted', { n: r.data.units }) : tr('failed'));
+  await loadBook(book.id);
+  renderBook();
+}
+
 // ---------- attempts and writing a part again ----------
 const minSec = (ms) => (ms >= 60_000 ? tr('minSec', { m: Math.floor(ms / 60_000), s: Math.round((ms % 60_000) / 1000) }) : tr('sec', { s: Math.round(ms / 1000) }));
 const when = (iso) => new Date(iso).toLocaleString(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -267,7 +349,7 @@ function attemptsBody() {
   const about = result ? `<dl class="about">
       <dt>${esc(tr('aboutMethod'))}</dt><dd>${esc(result.method)}</dd>
       <dt>${esc(tr('f_model'))}</dt><dd>${esc(result.model || '-')}</dd>
-      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(tr('skillVer', { name: result.skill, v: result.skillVersion, level: result.kind, lv: result.levelVersion }))}</dd>
+      <dt>${esc(tr('f_skill'))}</dt><dd>${esc(result.skill)}</dd>
       <dt>${esc(tr('aboutAt'))}</dt><dd>${esc(when(result.at))}</dd>
       <dt>${esc(tr('aboutTook'))}</dt><dd>${esc(minSec(result.ms))}</dd>
       ${result.hint ? `<dt>${esc(tr('aboutHint'))}</dt><dd>${esc(result.hint)}</dd>` : ''}
@@ -277,8 +359,8 @@ function attemptsBody() {
   const many = modal.units.length > 1;
   return `${about}${modal.units.map((u) => `<section class="att-unit">${many ? `<h3>${esc(name(u))}</h3>` : ''}
     ${u.attempts.length ? u.attempts.map((a) => `<div class="att">
-      <div class="att-head"><span class="${a.ok ? 'ok' : 'err'}">${esc(a.ok ? tr('attOk') : tr('attFail', { code: a.code || a.kind || '' }))}</span><span class="muted">${esc(when(a.at))}</span><span class="muted">${esc(minSec(a.ms || 0))}</span></div>
-      ${a.message && !a.ok ? `<p class="att-msg">${esc(a.message)}</p>` : ''}
+      <div class="att-head"><span class="${a.ok ? 'ok' : 'err'}">${esc((a.step === 'language' ? `${tr('attLanguage')} · ` : '') + (a.ok ? tr('attOk') : tr('attFail', { code: a.code || a.kind || '' })))}</span><span class="muted">${esc(when(a.at))}</span><span class="muted">${esc(minSec(a.ms || 0))}</span></div>
+      ${a.message && (!a.ok || a.step === 'language') ? `<p class="att-msg">${esc(a.ok ? tr('attLanguageWords', { words: a.message }) : a.message)}</p>` : ''}
       ${a.raw ? `<details><summary>${esc(tr('rawAnswer'))}</summary><pre>${esc(a.raw)}</pre></details>` : ''}
     </div>`).join('') : `<p class="muted">${esc(tr('noAttempts'))}</p>`}</section>`).join('')}`;
 }
@@ -286,6 +368,8 @@ function attemptsBody() {
 function renderDialog() {
   if (!modal) { $('#modal').innerHTML = ''; return; }
   if (modal.type === 'add') return renderAdd();
+  if (modal.type === 'ws') return renderWsDialog();
+  if (modal.type === 'setup') return renderSetup();
   const head = (title) => `<div class="dlg-head"><h2>${esc(title)}</h2><span class="grow"></span><button class="btn btn-sm" type="button" data-act="close">${esc(tr('close'))}</button></div>`;
   if (modal.type === 'attempts') {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg att-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('attempts'))}">${head(tr('attempts'))}<div class="dlg-body">${attemptsBody()}</div></section></div>`;
@@ -294,8 +378,17 @@ function renderDialog() {
   if (modal.type === 'remake') {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('remake'))}" id="remakeForm">
       ${head(tr('remake'))}<div class="dlg-body">
-        <p class="help">${esc(tr(started() ? 'remakeHelpStarted' : 'remakeHelp'))}</p>
+        <p class="help">${esc(tr(['outline', 'markdown'].includes(book.toc.source) ? 'remakeHelpMarks' : 'remakeHelp'))}</p>
+        ${started() ? `<p class="help">${esc(tr('remakeHelpStarted'))}</p>` : ''}
         <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('remaking') : tr('remake'))}</button></div>
+      </div></form></div>`;
+    return;
+  }
+  if (modal.type === 'delete') {
+    $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('deleteBook'))}" id="deleteForm">
+      ${head(tr('deleteBook'))}<div class="dlg-body">
+        <p class="help">${esc(tr('deleteHelp', { title: book.title }))}</p>
+        <div class="dlg-foot"><button class="btn btn-danger" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('deleteBook'))}</button></div>
       </div></form></div>`;
     return;
   }
@@ -330,7 +423,8 @@ async function submitRemake() {
   const r = await api(`/api/books/${encodeURIComponent(book.id)}/contents`, { method: 'POST' });
   modal = null;
   renderDialog();
-  if (!r.ok) toast(tr('failed'));
+  // Bookmarks give the same contents every time, so say whether anything changed.
+  toast(tr(!r.ok ? 'failed' : r.data.same ? 'remadeSame' : 'remade'));
   Object.assign(ui, { node: null, loaded: null, summary: null });
   methods = null;
   await loadBook(book.id);
@@ -371,33 +465,173 @@ async function submitResum() {
   renderBook();
 }
 
-// ---------- add a book ----------
+// ---------- first-run setup: pick an AI found on this PC and a style; it makes the connection and the method ----------
+/** The way into the setup where a summary method is missing. */
+const setupCard = () => `<div class="setup-card"><p>${esc(tr('setup_card'))}</p><p><button class="btn btn-primary" type="button" data-act="setup">${esc(tr('setup_open'))}</button></p></div>`;
+
+// modal for the setup: { type: 'setup', found: null while looking | { claude, local }, pick: 'claude' | a server address | 'custom',
+// url (the address typed for custom), urlModels, model, style, busy, error }
+async function openSetup() {
+  if (!sd) await loadSettings();
+  modal = { type: 'setup', found: null, pick: '', url: '', urlModels: null, model: '', style: DEFAULT_STYLE, busy: false, error: '' };
+  renderSetup();
+  const r = await api('/api/setup/detect', { method: 'POST' });
+  if (modal?.type !== 'setup') return;
+  modal.found = r.ok ? r.data : { claude: null, local: [] };
+  modal.pick = modal.found.claude ? 'claude' : modal.found.local[0]?.baseUrl || 'custom';
+  renderSetup();
+}
+
+/** The models of what is picked: Claude Code's aliases, a found server's models, or those of the typed address. */
+function setupModels() {
+  const f = modal.found;
+  if (modal.pick === 'claude') return f.claude.models;
+  if (modal.pick === 'custom') return modal.urlModels || [];
+  return f.local.find((x) => x.baseUrl === modal.pick)?.models || [];
+}
+
+function renderSetup() {
+  const f = modal.found;
+  const radio = (value, title, desc) => `<button type="button" class="radio${modal.pick === value ? ' on' : ''}" role="radio" aria-checked="${modal.pick === value}" data-setup-pick="${esc(value)}"><span class="ring"></span><span><b>${esc(title)}</b>${desc ? `<span class="desc">${esc(desc)}</span>` : ''}</span></button>`;
+  let body;
+  // A local LLM needs a model: the first one the server lists until another is picked.
+  if (f && modal.pick !== 'claude' && !modal.model) modal.model = setupModels()[0]?.id || '';
+  if (!f) body = `<p class="muted">${esc(tr('setup_looking'))}</p>`;
+  else {
+    const picks = [
+      ...(f.claude ? [radio('claude', tr('kind_claude'), tr('setup_claude'))] : []),
+      ...f.local.map((x) => radio(x.baseUrl, tr('kind_local'), tr('setup_local', { url: x.baseUrl, n: x.models.length }))),
+      radio('custom', tr('setup_custom'), tr('setup_custom_help')),
+    ].join('');
+    const none = !f.claude && !f.local.length ? `<p class="help">${esc(tr('setup_none'))}</p>` : '';
+    const custom = modal.pick === 'custom' ? `<span class="inline"><input data-setup-url class="mono" value="${esc(modal.url)}" placeholder="http://127.0.0.1:8080/v1" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-act="setupCheck">${esc(tr('checkConn'))}</button></span>${modal.urlModels === false ? `<span class="note err">${esc(tr('conn_err'))}</span>` : ''}` : '';
+    const models = setupModels();
+    const model = models.length ? `<label class="field">${esc(tr('f_model'))}<select data-setup-model>${modal.pick === 'claude' ? opt('', tr('model_default'), modal.model) : ''}${models.map((x) => opt(x.id, x.id, modal.model)).join('')}</select></label>` : '';
+    const styleRadios = styles().map((x) => `<button type="button" class="radio${modal.style === x.prefix ? ' on' : ''}" role="radio" aria-checked="${modal.style === x.prefix}" data-setup-style="${esc(x.prefix)}"><span class="ring"></span><span><b>${esc(x.title)}</b>${x.desc ? `<span class="desc">${esc(x.desc)}</span>` : ''}</span></button>`).join('');
+    body = `<p class="help">${esc(tr('setup_help'))}</p>
+      <div class="field">${esc(tr('setup_ai'))}<div class="radios" role="radiogroup">${picks}</div>${none}${custom}</div>
+      ${model}
+      <div class="field">${esc(tr('f_style'))}<div class="radios" role="radiogroup">${styleRadios}</div></div>
+      <p class="help">${esc(tr('setup_after'))}</p>`;
+  }
+  const ready = f && setupModels().length && (modal.pick === 'claude' || modal.model);
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('setup_title'))}" id="setupForm">
+    <div class="dlg-head"><h2>${esc(tr('setup_title'))}</h2></div>
+    <div class="dlg-body">${body}
+      ${modal.error ? `<p class="note err">${esc(modal.error)}</p>` : ''}
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancel'))}</button>
+        <button class="btn btn-primary" type="submit" ${ready && !modal.busy ? '' : 'disabled'}>${esc(tr('setup_make'))}</button></div>
+    </div></form></div>`;
+}
+
+/** The typed address: its models, or false when the server doesn't answer. */
+async function setupCheck() {
+  const r = await api('/api/connections/check', { method: 'POST', body: { connection: { kind: 'local', name: 'x', baseUrl: modal.url.trim() } } });
+  if (modal?.type !== 'setup') return;
+  modal.urlModels = r.data?.models?.length ? r.data.models : false;
+  modal.model = '';
+  renderSetup();
+}
+
+/** Saves a connection and a summary method for what was picked, and the contents reader when none is set. */
+async function submitSetup() {
+  const claude = modal.pick === 'claude';
+  const baseUrl = modal.pick === 'custom' ? modal.url.trim() : modal.pick;
+  const info = setupModels().find((x) => x.id === modal.model);
+  const style = styles().find((x) => x.prefix === modal.style);
+  const c = claude ? { id: newId(), kind: 'claude', name: tr('kind_claude'), bin: 'claude' } : { id: newId(), kind: 'local', name: tr('kind_local'), baseUrl };
+  const m = { id: newId(), name: `${style?.title || modal.style} (${c.name})`, description: '', connection: c.id, model: modal.model, effort: '', steps: stepsFor(modal.style), language: 'auto', contextTokens: info?.context || 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
+  const st = sd.settings;
+  const settings = { ...st, connections: [...st.connections, c], methods: [...st.methods, m], tocReader: st.tocReader?.connection ? st.tocReader : { connection: c.id, model: modal.model } };
+  modal.busy = true;
+  modal.error = '';
+  renderSetup();
+  const r = await api('/api/settings', { method: 'PUT', body: { settings } });
+  if (!r.ok) { modal.busy = false; modal.error = tr('failed'); return renderSetup(); }
+  modal = null;
+  renderDialog();
+  methods = null;
+  if (route().view === 'settings') {
+    sd.settings = r.data.settings;
+    sd.sel.method = m.id;
+    sd.sel.connection = c.id;
+    return renderSettings('methods');
+  }
+  sd = null;
+  toast(tr('setup_done'));
+  if (book) { methods = (await api('/api/methods')).data.methods || []; ui.method = m.id; renderBook(); }
+}
+
+// ---------- add books ----------
+// Files are picked with the browser's file dialog (several at once) and sent one at a time; the list shows
+// where each one is. One new book opens at the end; with more, the shelf shows them.
+const BOOK_TYPES = '.pdf,.txt,.md,.markdown';
+
 function renderAdd() {
   if (!modal) { $('#modal').innerHTML = ''; return; }
+  const files = modal.files || [];
+  const done = files.length && !modal.busy;
+  const row = (f) => `<li class="add-file"><span class="add-name">${esc(f.name)}</span><span class="add-state st-${esc(f.state)}">${esc(f.state === 'error' ? f.error : tr(`add_${f.state}`))}</span></li>`;
   $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('addTitle'))}" id="addForm">
     <div class="dlg-head"><h2>${esc(tr('addTitle'))}</h2></div>
     <div class="dlg-body">
-      <label class="field">${esc(tr('addPath'))}<input id="addPath" class="mono" autocomplete="off" spellcheck="false" placeholder="${esc(tr('addPathHint'))}" value="${esc(modal.path || '')}" ${modal.busy ? 'disabled' : ''}></label>
-      ${modal.error ? `<p class="note err">${esc(modal.error)}</p>` : ''}
-      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancel'))}</button>
-        <button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('adding') : tr('addRun'))}</button></div>
+      <p class="help">${esc(tr('addHelp'))}</p>
+      <input id="addFiles" type="file" multiple accept="${BOOK_TYPES}" hidden>
+      ${files.length ? `<ul class="add-files">${files.map(row).join('')}</ul>` : ''}
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr(done ? 'close' : 'cancel'))}</button>
+        <button class="btn btn-primary" type="button" data-act="pickFiles" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('adding') : tr(done ? 'addMore' : 'addPick'))}</button></div>
     </div></form></div>`;
-  if (!modal.busy) $('#addPath').focus();
 }
 
-async function submitAdd() {
-  const path = $('#addPath').value.trim();
-  modal = { ...modal, path, busy: true, error: '' };
+async function addFiles(list) {
+  if (!list.length) return;
+  modal = { ...modal, busy: true, files: [...list].map((file) => ({ file, name: file.name, state: 'waiting' })) };
   renderAdd();
-  const r = await api('/api/books', { method: 'POST', body: { path } });
-  if (!r.ok) {
-    modal = { ...modal, busy: false, error: tr(`err_${r.data.error}`) === `err_${r.data.error}` ? tr('failed') : tr(`err_${r.data.error}`) };
-    return renderAdd();
+  for (const f of modal.files) {
+    f.state = 'adding';
+    renderAdd();
+    const r = await upload(f.file);
+    if (r.ok) { f.state = r.data.existing ? 'existing' : 'added'; f.id = r.data.book.id; }
+    else { f.state = 'error'; f.error = tr(`err_${r.data.error}`) === `err_${r.data.error}` ? tr('failed') : tr(`err_${r.data.error}`); }
+    renderAdd();
   }
-  modal = null;
+  const ok = modal.files.filter((f) => f.id);
+  if (modal.files.length === 1 && ok.length === 1) {
+    modal = null;
+    renderAdd();
+    if (ok[0].state === 'existing') toast(tr('already'));
+    location.hash = `#book/${ok[0].id}`;
+    return;
+  }
+  modal.busy = false;
   renderAdd();
-  if (r.data.existing) toast(tr('already'));
-  location.hash = `#book/${r.data.book.id}`;
+  if (route().view === 'books') render();
+}
+
+async function upload(file) {
+  const res = await fetch(`/api/books/file?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    headers: { [HEADER]: apiToken(), ...(workspaceId && { 'X-Docket-Workspace': workspaceId }), 'Content-Type': 'application/octet-stream' },
+    body: file,
+  }).catch(() => null);
+  if (!res) return { ok: false, data: { error: 'failed' } };
+  if (res.status === 401) return signedOut();
+  let data = {};
+  try { data = await res.json(); } catch { /* empty */ }
+  return { ok: res.ok, data };
+}
+
+// ---------- delete a book ----------
+async function submitDelete() {
+  modal.busy = true;
+  renderDialog();
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}`, { method: 'DELETE' });
+  modal = null;
+  renderDialog();
+  if (!r.ok) return toast(tr('failed'));
+  toast(tr('deleted'));
+  book = null;
+  location.hash = '';
 }
 
 // ---------- settings (the same page as docket-gits: menu on the left, one pane at a time) ----------
@@ -407,10 +641,50 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['registers', 'registersPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['methods', 'connections', 'tocReader', 'registers', 'memory'];
+// The menu in two groups: what everyone sets, then what only some people need. The first pane opens by default.
+const PANE_GROUPS = [
+  ['nav_basic', [['methods', 'methods'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']]],
+  ['nav_advanced', [['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['workspace', 'nav_workspace']]],
+];
+const PANES = PANE_GROUPS.flatMap(([, panes]) => panes);
+const SAVED_PANES = ['workspace', 'methods', 'connections', 'tocReader'];
 // Panes that read the settings but have nothing to save
 const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
+// Reasoning levels each kind of connection takes ('' leaves it to the CLI).
+const EFFORTS = { claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'] };
+// Connections that pick a model: Claude Code by its aliases, a local LLM from its model server.
+const PICKS_MODEL = ['claude', 'local'];
+// The steps a method picks a step skill for, with the input each gives and the outputs it takes (server/layers.js).
+const STEPS = {
+  part: { input: 'part-text', outputs: ['notes', 'outline', 'markdown'] },
+  piece: { input: 'piece-text', outputs: ['notes'] },
+  join: { input: 'part-inputs', outputs: ['notes', 'outline', 'markdown'] },
+  book: { input: 'book-inputs', outputs: ['notes', 'outline', 'markdown'] },
+};
+const LAYER_ORDER = ['step', 'module', 'function'];
+const DEFAULT_STYLE = 'docket-notebooks-study-notes';
+const stepsFor = (style) => Object.fromEntries(Object.keys(STEPS).map((s) => [s, `${style}-${s}`]));
+
+/** A skill's title and description in the page's language, where the skill gives them (metadata title-<lang>), else as written. */
+const skTitle = (k) => k?.titles?.[lang] || k?.title || '';
+const skDesc = (k) => k?.descriptions?.[lang] || k?.description || '';
+
+/** The step skills that fit a step. */
+function stepChoices(slot) {
+  const want = STEPS[slot];
+  return sd.skills.filter((k) => k.layer === 'step' && k.input === want.input && want.outputs.includes(k.output));
+}
+
+/** Styles that have a step skill for every step (<style>-part, -piece, -join, -book): picking one fills all four. */
+function styles() {
+  const names = new Set(sd.skills.filter((k) => k.layer === 'step').map((k) => k.name));
+  return sd.skills.filter((k) => k.layer === 'step' && k.name.endsWith('-part')).map((k) => k.name.slice(0, -'-part'.length))
+    .filter((p) => Object.keys(STEPS).every((s) => names.has(`${p}-${s}`)))
+    .map((p) => { const k = sd.skills.find((x) => x.name === p); return { prefix: p, title: skTitle(k) || p, desc: skDesc(k) }; });
+}
+
+/** Why a skill can't be used for a step, in one phrase (server/layers.js and skills.js compose). */
+const problemText = (p) => (p ? tr(`pb_${p.code}`, p) : '');
 const OUT_LANGS = ['auto', 'ko', 'ja', 'en', 'zh', 'de', 'fr', 'es'];
 const LANG_NAMES = { ko: '한국어', ja: '日本語', en: 'English', zh: '中文', de: 'Deutsch', fr: 'Français', es: 'Español' };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -421,11 +695,13 @@ let sd = null;
 async function loadSettings() {
   const r = await api('/api/settings');
   const st = r.data.settings;
-  sd = { ...r.data, sel: { method: st.methods[0]?.id || null, connection: st.connections[0]?.id || null }, models: {}, checks: {}, error: '', note: '' };
+  sd = { ...r.data, sel: { method: st.methods[0]?.id || null, connection: st.connections[0]?.id || null }, models: {}, checks: {}, error: '', note: '', wsName: ws?.workspace.name || '', open: new Set() };
 }
 
 const opt = (value, label, cur) => `<option value="${esc(value)}"${value === cur ? ' selected' : ''}>${esc(label)}</option>`;
 const row = (label, control) => `<div class="form-row"><label>${esc(label)}</label>${control}</div>`;
+// A folded part of a pane, for what most people never change. It stays open or closed across redraws (sd.open).
+const fold = (key, label, inner) => `<details class="fold" data-fold="${esc(key)}"${sd.open?.has(key) ? ' open' : ''}><summary>${esc(label)}</summary><div class="fold-body">${inner}</div></details>`;
 const listRows = (items, sel, kind) => `<div class="mlist">${items.map((x) => `<button type="button" class="mrow${x.id === sel ? ' on' : ''}" data-sel-${kind}="${esc(x.id)}"><b>${esc(x.name || tr(kind === 'method' ? 'newMethod' : 'newConnection'))}</b>${x.description ? `<span>${esc(x.description)}</span>` : ''}</button>`).join('')}</div>`;
 
 async function loadModels(connId) {
@@ -435,45 +711,66 @@ async function loadModels(connId) {
   const r = await api('/api/connections/check', { method: 'POST', body: { connection: c } });
   if (r.data.models) {
     sd.models[connId] = r.data.models;
-    const loaded = c.kind === 'claude' ? [] : r.data.models.filter((m) => m.loaded).map((m) => m.id);
-    if (c.kind === 'claude') { sd.checks[connId] = tr('conn_ok_cli'); if (route().view === 'settings') renderSettings(route().pane); return; }
-    sd.checks[connId] = loaded.length ? tr('conn_ok', { models: loaded.join(', ') }) : tr('conn_ok_none');
+    sd.checks[connId] = c.kind === 'local' ? tr('conn_ok_server', { n: r.data.models.length }) : tr('conn_ok_cli', { name: tr(`kind_${c.kind}`) });
   } else {
     sd.models[connId] = null;
-    sd.checks[connId] = tr(r.data.error === 'address' ? 'err_s_address' : 'conn_err');
+    sd.checks[connId] = tr('conn_err');
   }
   if (route().view === 'settings') renderSettings(route().pane);
 }
 
 function methodsPane() {
   const st = sd.settings;
-  if (!st.connections.length) return `<h3>${esc(tr('methods'))}</h3><p class="help">${esc(tr('noConnections'))}</p><p><a class="btn" href="#settings/connections">${esc(tr('connections'))}</a></p>`;
+  if (!st.connections.length) return `<h3>${esc(tr('methods'))}</h3>${setupCard()}`;
   const m = st.methods.find((x) => x.id === sd.sel.method);
   let form = '';
   if (m) {
     const models = sd.models[m.connection];
-    if (models === undefined) loadModels(m.connection);
+    const kind = st.connections.find((c) => c.id === m.connection)?.kind;
+    if (PICKS_MODEL.includes(kind) && models === undefined) loadModels(m.connection);
     const modelCtl = models?.length
-      ? `<select data-m="model">${(models.some((x) => x.id === m.model) || !m.model ? '' : opt(m.model, m.model, m.model))}${opt('', '', m.model)}${models.map((x) => opt(x.id, x.id, m.model)).join('')}</select>`
+      ? `<select data-m="model">${(models.some((x) => x.id === m.model) || !m.model ? '' : opt(m.model, m.model, m.model))}${opt('', kind === 'claude' ? tr('model_default') : '', m.model)}${models.map((x) => opt(x.id, x.id, m.model)).join('')}</select>`
       : `<input data-m="model" value="${esc(m.model)}" spellcheck="false">`;
+    // What most people set: the name, the AI, the model, the style and the language. The rest is folded.
+    const advanced = `${EFFORTS[kind] ? row(tr('f_effort'), `<select data-m="effort">${EFFORTS[kind].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')}</select>`) : ''}
+      ${stepRows(m)}
+      <h4>${esc(tr('limits'))}</h4><p class="help">${esc(tr('limits_help'))}</p>
+      ${row(tr('f_context'), `<input data-m="contextTokens" type="number" min="2048" value="${esc(m.contextTokens)}">`)}
+      ${row(tr('f_maxout'), `<input data-m="maxOutputTokens" type="number" min="256" value="${esc(m.maxOutputTokens)}">`)}
+      ${row(tr('f_timeout'), `<input data-m="timeoutMin" type="number" min="1" value="${esc(Math.round(m.timeoutSec / 60))}">`)}`;
     form = `<h4>${esc(m.name || tr('newMethod'))}</h4>
       ${row(tr('f_name'), `<input data-m="name" value="${esc(m.name)}" maxlength="80">`)}
       ${row(tr('f_desc'), `<input data-m="description" value="${esc(m.description)}" maxlength="200">`)}
       ${row(tr('f_connection'), `<select data-m="connection">${st.connections.map((c) => opt(c.id, c.name, m.connection)).join('')}</select>`)}
-      ${row(tr('f_model'), modelCtl)}
-      ${row(tr('f_effort'), `<select data-m="effort">${st.connections.find((c) => c.id === m.connection)?.kind === 'claude'
-        ? ['', 'low', 'medium', 'high', 'xhigh', 'max'].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')
-        : opt('off', tr('eff_off'), m.effort) + opt('on', tr('eff_on'), m.effort)}</select>`)}
-      ${row(tr('f_skill'), `<select data-m="skill">${sd.skills.map((k) => opt(k.name, k.title, m.skill)).join('')}</select>`)}
+      ${PICKS_MODEL.includes(kind) ? row(tr('f_model'), modelCtl) : ''}
+      ${styleRow(m)}
       ${row(tr('f_language'), `<select data-m="language">${OUT_LANGS.map((l) => opt(l, l === 'auto' ? tr('lang_auto') : LANG_NAMES[l], m.language)).join('')}</select>`)}
-      <h4>${esc(tr('limits'))}</h4>
-      ${row(tr('f_context'), `<input data-m="contextTokens" type="number" min="2048" value="${esc(m.contextTokens)}">`)}
-      ${row(tr('f_maxout'), `<input data-m="maxOutputTokens" type="number" min="256" value="${esc(m.maxOutputTokens)}">`)}
-      ${row(tr('f_timeout'), `<input data-m="timeoutMin" type="number" min="1" value="${esc(Math.round(m.timeoutSec / 60))}">`)}
+      ${fold(`method-${m.id}`, tr('advanced'), advanced)}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delMethod">${esc(tr('delMethod'))}</button></span>`)}`;
   }
-  return `<h3>${esc(tr('methods'))}</h3>${st.methods.length ? listRows(st.methods, sd.sel.method, 'method') : ''}
-    <p><button class="btn" type="button" data-act="addMethod">+ ${esc(tr('addMethod'))}</button></p>${form}`;
+  return `<h3>${esc(tr('methods'))}</h3><p class="help">${esc(tr('methods_help'))}</p>${st.methods.length ? listRows(st.methods, sd.sel.method, 'method') : ''}
+    <p class="inline"><button class="btn" type="button" data-act="setup">${esc(tr('setup_open'))}</button><button class="btn" type="button" data-act="addMethod">+ ${esc(tr('addMethod'))}</button></p>${form}`;
+}
+
+/** The style of a method's notes: one choice that sets the skill of every step, with what it writes. */
+function styleRow(m) {
+  const steps = (m.steps ||= stepsFor(DEFAULT_STYLE));
+  const list = styles();
+  const style = list.find((s) => Object.keys(STEPS).every((k) => steps[k] === `${s.prefix}-${k}`));
+  return `<div class="form-row top"><label>${esc(tr('f_style'))}</label><span class="stack"><select data-mstyle>${style ? '' : opt('', tr('style_mixed'), '')}${list.map((s) => opt(s.prefix, s.title, style?.prefix || '')).join('')}</select>${style?.desc ? `<span class="help">${esc(style.desc)}</span>` : ''}</span></div>`;
+}
+
+/**
+ * A method's step skills, one per step, offered only among those that fit it (the style above sets all four).
+ */
+function stepRows(m) {
+  const steps = (m.steps ||= stepsFor(DEFAULT_STYLE));
+  const rows = Object.keys(STEPS).map((slot) => {
+    const choices = stepChoices(slot);
+    const missing = choices.some((k) => k.name === steps[slot]) ? '' : opt(steps[slot], tr('step_missing', { name: steps[slot] }), steps[slot]);
+    return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, skTitle(k), steps[slot])).join('')}</select></span></div>`;
+  }).join('');
+  return `<h4>${esc(tr('f_steps'))}</h4><p class="help">${esc(tr('steps_help'))}</p>${rows}`;
 }
 
 function connectionsPane() {
@@ -484,63 +781,118 @@ function connectionsPane() {
     form = `<h4>${esc(c.name || tr('newConnection'))}</h4>
       ${row(tr('f_name'), `<input data-c="name" value="${esc(c.name)}" maxlength="80">`)}
       ${row(tr('f_kind'), `<select data-c="kind">${opt('local', tr('kind_local'), c.kind)}${opt('claude', tr('kind_claude'), c.kind)}</select>`)}
-      ${c.kind === 'claude' ? row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="claude" spellcheck="false">`) : `
-      ${row(tr('f_baseUrl'), `<input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="http://127.0.0.1:8080" spellcheck="false">`)}
-      ${row(tr('f_checkLoaded'), `<span><input type="checkbox" data-c="checkLoaded" ${c.checkLoaded !== false ? 'checked' : ''}></span>`)}
-      ${row(tr('f_jsonSchema'), `<span><input type="checkbox" data-c="jsonSchema" ${c.jsonSchema !== false ? 'checked' : ''}></span>`)}`}
+      ${c.kind === 'local'
+        ? `<div class="form-row top"><label>${esc(tr('f_server'))}</label><span class="stack"><input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="http://127.0.0.1:8080/v1" spellcheck="false"><span class="help">${esc(tr('server_help'))}</span></span></div>`
+        : row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="claude" spellcheck="false">`)}
       ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}
+      ${fold(`conn-${c.id}`, tr('advanced'), `<div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${c.kind === 'local'
+        ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.local || '')}" spellcheck="false"><span class="help">${esc(tr('runs_local'))}</span>`
+        : `<span class="mono path">${esc(sd.records?.claude || '')}</span><span class="help">${esc(tr('runs_claude'))}</span>`}</span></div>
+        ${c.kind === 'local' ? memoryRows() : ''}`)}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }
-  return `<h3>${esc(tr('connections'))}</h3>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
+  return `<h3>${esc(tr('connections'))}</h3><p class="help">${esc(tr('connections_help'))}</p>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
     <p><button class="btn" type="button" data-act="addConnection">+ ${esc(tr('addConnection'))}</button></p>${form}`;
 }
 
-/** Registers: each language's instruction, the file's text unless changed here. A text set back to the file's is no change. */
-function registersPane() {
-  const files = sd.registerFiles || {};
-  const mine = sd.settings.registers || {};
-  const names = [...new Set([...Object.keys(files), ...Object.keys(mine)])];
-  const langName = (l) => (l === 'default' ? tr('reg_default') : LANG_NAMES[l] || l);
-  const blocks = names.map((name) => {
-    const langs = [...new Set(['default', ...Object.keys(files[name] || {}), ...Object.keys(mine[name] || {})])];
-    const rows = langs.map((l) => {
-      const changed = mine[name]?.[l] !== undefined;
-      const value = changed ? mine[name][l] : files[name]?.[l] || '';
-      return `<div class="form-row top"><label>${esc(langName(l))}</label><span class="reg-cell"><textarea rows="4" data-reg="${esc(name)}|${esc(l)}">${esc(value)}</textarea>
-        ${changed && files[name]?.[l] !== undefined ? `<button class="btn btn-sm" type="button" data-reg-reset="${esc(name)}|${esc(l)}">${esc(tr('reg_reset'))}</button>` : ''}</span></div>`;
-    }).join('');
-    const free = OUT_LANGS.filter((l) => l !== 'auto' && !langs.includes(l));
-    return `<h4>${esc(name)}</h4>${rows}${free.length ? `<div class="form-row"><label></label><span class="inline"><select data-reg-add-lang="${esc(name)}">${free.map((l) => opt(l, LANG_NAMES[l], '')).join('')}</select><button class="btn btn-sm" type="button" data-reg-add="${esc(name)}">${esc(tr('reg_add'))}</button></span></div>` : ''}`;
-  }).join('');
-  return `<h3>${esc(tr('registersPane'))}</h3><p class="help">${esc(tr('reg_help'))}</p>${blocks}`;
-}
-
-function setRegister(name, lang, text) {
-  const files = sd.registerFiles || {};
-  const mine = (sd.settings.registers ||= {});
-  if (text === undefined || text === (files[name]?.[lang] ?? null)) { if (mine[name]) delete mine[name][lang]; }
-  else (mine[name] ||= {})[lang] = text;
-  if (mine[name] && !Object.keys(mine[name]).length) delete mine[name];
-  sd.note = '';
-}
-
-/** The skills: the app's and your own, each opened read-only with its files. */
+/**
+ * The skills: where your own skills are (the workspace's skills folder, Claude Code's or the Agent Skills folder),
+ * each with where it was read from, the docket-notebooks plugin for Claude Code, installing the app's skills into
+ * the Agent Skills folder, and each skill opened read-only with its files and a copy to customise. Its folder and why
+ * a copy was passed over are shown only when they apply.
+ */
 function skillsPane() {
+  const sp = sd.skillPlaces || { where: 'app', places: {} };
+  const placeName = (p) => tr(`sk_place_${p}`);
+  const options = ['app', 'claude', 'agents'].map((p) => {
+    const here = p === 'app' || sp.places[p]?.available;
+    return `<option value="${p}"${sp.where === p ? ' selected' : ''}${here ? '' : ' disabled'}>${esc(here ? placeName(p) : tr('sk_notHere', { place: placeName(p) }))}</option>`;
+  }).join('');
+  const done = sd.skillNote ? `<p class="help">${esc(sd.skillNote)}</p>` : '';
+  const where = `<div class="form-row"><label>${esc(tr('sk_where'))}</label><select data-skills-place>${options}</select></div>`;
   const sel = sd.sel.skill || sd.skills[0]?.name;
-  const rows = `<div class="mlist">${sd.skills.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(k.title)}</b><span>${esc(k.description)}</span></button>`).join('')}</div>`;
+  // Grouped by layer: steps first (what a method picks), then modules and function skills.
+  const rows = LAYER_ORDER.map((layer) => {
+    const of = sd.skills.filter((k) => k.layer === layer);
+    // A skill read from somewhere other than the app says where
+    const from = (k) => (k.from && k.from !== 'app' ? ` <span class="sk-from">${esc(tr(`sk_from_${k.from}`))}</span>` : '');
+    return of.length ? `<h5 class="sk-layer">${esc(tr(`layer_${layer}`))}</h5><div class="mlist">${of.map((k) => `<button type="button" class="mrow${k.name === sel ? ' on' : ''}" data-sel-skill="${esc(k.name)}"><b>${esc(skTitle(k))}${from(k)}</b><span>${esc(skDesc(k))}</span></button>`).join('')}</div>` : '';
+  }).join('');
   const k = sd.skills.find((x) => x.name === sel);
   const files = sd.skillFiles?.[sel];
-  if (k && !files) loadSkill(sel);
-  const detail = k ? `<h4>${esc(k.title)}</h4>
-    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd><dt>${esc(tr('sk_version'))}</dt><dd>${esc(k.version)}</dd><dt>${esc(tr('sk_source'))}</dt><dd>${esc(tr(`sk_src_${k.source}`))}</dd></dl>
-    ${files ? [['skill.md', files.system], ...Object.entries(files.prompts).map(([l, t]) => [`${l}.md`, t])].map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('') : ''}` : '';
-  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${rows}${detail}`;
+  if (k && files === undefined && sd.open.has('skills-own')) loadSkill(sel);
+  const problem = files?.problem ? `<p class="note err">${esc(tr('sk_problem', { place: placeName(sp.where), why: tr(`sk_pb_${files.problem.code}`, { file: files.problem.file || '' }) }))}</p>` : '';
+  const copy = k ? `<div class="form-row"><label>${esc(tr('sk_copy'))}</label><span class="stack"><span class="inline"><input data-sk-copy-name value="${esc(sd.copyName || '')}" placeholder="${esc(tr('sk_copy_name'))}" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-sk-copy="${esc(k.name)}">${esc(tr('sk_copy_btn'))}</button></span><span class="help">${esc(tr('sk_copy_help', { dir: sp.own || '' }))}</span></span></div>` : '';
+  const list = files ? [['SKILL.md', files.system], ...(files.prompt != null ? [['prompt.md', files.prompt]] : []), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
+  const shape = k ? `<dt>${esc(tr('sk_layer'))}</dt><dd>${esc(tr(`layer1_${k.layer}`))}</dd><dt>${esc(tr('sk_io'))}</dt><dd class="mono">${esc(`${k.input} → ${k.output}`)}</dd>${k.uses.length ? `<dt>${esc(tr('sk_uses'))}</dt><dd class="mono">${esc(k.uses.join(', '))}</dd>` : ''}` : '';
+  const detail = k ? `<h4>${esc(skTitle(k))}</h4>
+    <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${shape}${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
+    ${problem}${copy}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
+  // First the styles a summary method picks from; reading, copying and installing skills is folded.
+  const styleList = `<div class="mlist">${styles().map((x) => `<div class="mrow"><b>${esc(x.title)}</b>${x.desc ? `<span>${esc(x.desc)}</span>` : ''}</div>`).join('')}</div>`;
+  const own = sd.open.has('skills-own')
+    ? `<p class="help">${esc(tr('sk_help'))}</p>${where}${done}${rows}${detail}${pluginPart()}${installPart()}` : '';
+  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_styles_help'))}</p>${styleList}${fold('skills-own', tr('sk_own'), own)}`;
+}
+
+/** The docket-notebooks plugin for Claude Code: whether it is installed, and how to install it. Asked once per visit. */
+function pluginPart() {
+  if (sd.plugin === undefined) { sd.plugin = null; loadPlugin(false); }
+  const p = sd.plugin;
+  const state = p ? tr(`sk_plugin_${p.state}`, { version: p.version }) : tr('sk_plugin_wait');
+  const how = p ? `<pre class="mono">/plugin marketplace add ${esc(p.marketplace)}\n/plugin install docket-notebooks@docket-notebooks</pre>` : '';
+  return `<h4>${esc(tr('sk_plugin'))}</h4><p class="help">${esc(tr('sk_plugin_help'))}</p>
+    <div class="form-row"><label>${esc(tr('sk_plugin_state'))}</label><span class="inline"><span>${esc(state)}</span><button class="btn" type="button" data-act="pluginCheck">${esc(tr('sk_plugin_check'))}</button></span></div>
+    ${p && p.state !== 'on' ? `<p class="help">${esc(tr('sk_plugin_how'))}</p>${how}` : ''}`;
+}
+
+async function loadPlugin(fresh) {
+  const r = await api('/api/skills/plugin', { method: 'POST', body: { fresh } });
+  if (!sd) return;
+  sd.plugin = r.ok ? r.data.plugin : { state: 'none', version: '', marketplace: '' };
+  if (route().view === 'settings' && route().pane === 'skills') renderSettings('skills');
+}
+
+/** Installing the app's skills into the Agent Skills folder, like a plugin: one button, and where each skill stands. */
+function installPart() {
+  const it = sd.installs?.agents;
+  if (!it) return '';
+  const count = (st) => it.skills.filter((x) => x.state === st).length;
+  const states = ['current', 'new_version', 'missing', 'edited'].filter((st) => count(st)).map((st) => tr(`sk_inst_${st}`, { n: count(st) })).join(' · ');
+  const edited = it.skills.filter((x) => x.state === 'edited').map((x) => `<span class="inline"><span class="mono">${esc(x.name)}</span><button class="btn" type="button" data-sk-install-as="agents" data-name="${esc(x.name)}">${esc(tr('sk_inst_as'))}</button></span>`).join('');
+  const needed = count('missing') + count('new_version') > 0;
+  return `<h4>${esc(tr('sk_inst'))}</h4><p class="help">${esc(tr('sk_inst_help'))}</p>${sd.installNote ? `<p class="help">${esc(sd.installNote)}</p>` : ''}
+    <div class="form-row top"><label>${esc(tr('sk_place_agents'))}</label><span class="stack">
+      <span class="inline"><button class="btn" type="button" data-sk-install="agents"${needed ? '' : ' disabled'}>${esc(tr('sk_inst_btn'))}</button><span class="help mono">${esc(it.dir)}</span></span>
+      <span class="help">${esc(states)}</span>${edited ? `<span class="help">${esc(tr('sk_inst_editedHelp'))}</span>${edited}` : ''}</span></div>`;
+}
+
+/** Installs into the Agent Skills folder, or one skill there under a new name; then reads the skills again. */
+async function installCall(url, body) {
+  const r = await api(url, { method: 'POST', body });
+  sd.installNote = !r.ok ? tr('sk_failed') : r.data.as ? tr('sk_installedAs', { name: r.data.as })
+    : [['installed', 'sk_installed'], ['updated', 'sk_updated'], ['kept', 'sk_kept']].filter(([f]) => r.data[f]?.length).map(([f, key]) => tr(key, { n: r.data[f].length })).join(' ');
+  if (r.ok) { sd.installs = r.data.installs; if (r.data.skillPlaces) sd.skillPlaces = r.data.skillPlaces; }
+  sd.skillFiles = {};
+  renderSettings('skills');
+}
+
+/** Changes where skills are read from, or copies a skill to customise; then reads the skills again. */
+async function skillsCall(url, method, body) {
+  const r = await api(url, { method, body });
+  sd.skillNote = r.ok && r.data.name ? tr('sk_copied', { name: r.data.name, dir: r.data.dir })
+    : r.ok ? '' : tr(r.data?.error === 'name' ? 'sk_copy_err_name' : r.data?.error === 'taken' ? 'sk_copy_err_taken' : 'sk_failed');
+  if (r.ok && r.data.skillPlaces) { sd.skillPlaces = r.data.skillPlaces; sd.settings.skillsFrom = r.data.skillPlaces.where; }
+  if (r.ok && r.data.skills) sd.skills = r.data.skills;
+  if (r.ok && r.data.name) { sd.sel.skill = r.data.name; sd.copyName = ''; }
+  sd.skillFiles = {};
+  renderSettings('skills');
 }
 
 async function loadSkill(name) {
   (sd.skillFiles ||= {})[name] = null;
   const r = await api(`/api/skills/${encodeURIComponent(name)}`);
-  if (r.ok) sd.skillFiles[name] = r.data.skill;
+  sd.skillFiles[name] = r.ok ? r.data.skill : null;
   if (route().view === 'settings') renderSettings(route().pane);
 }
 
@@ -548,19 +900,21 @@ async function loadSkill(name) {
 function tocPane() {
   const st = sd.settings;
   const t = (st.tocReader ||= { connection: '', model: '' });
-  const models = t.connection ? sd.models[t.connection] : null;
-  if (t.connection && models === undefined) loadModels(t.connection);
+  const picks = PICKS_MODEL.includes(st.connections.find((c) => c.id === t.connection)?.kind);
+  const models = picks ? sd.models[t.connection] : null;
+  if (picks && models === undefined) loadModels(t.connection);
   const modelCtl = models?.length
     ? `<select data-toc="model">${opt('', '', t.model)}${models.map((x) => opt(x.id, x.id, t.model)).join('')}</select>`
     : `<input data-toc="model" value="${esc(t.model)}" spellcheck="false">`;
   return `<h3>${esc(tr('tocPane'))}</h3><p class="help">${esc(tr('toc_help'))}</p>
     ${row(tr('f_connection'), `<select data-toc="connection">${opt('', tr('toc_none'), t.connection)}${st.connections.map((c) => opt(c.id, c.name, t.connection)).join('')}</select>`)}
-    ${t.connection ? row(tr('f_model'), modelCtl) : ''}`;
+    ${picks ? row(tr('f_model'), modelCtl) : ''}`;
 }
 
-function memoryPaneHtml() {
+/** The memory check before each call to a model server on this PC: one setting for every local LLM and workspace. */
+function memoryRows() {
   const m = sd.settings.memory;
-  return `<h3>${esc(tr('memoryPane'))}</h3>
+  return `<h4>${esc(tr('memoryPane'))} <span class="all-ws">${esc(tr('allWs'))}</span></h4><p class="help">${esc(tr('mem_help'))} ${esc(tr('mem_allWs'))}</p>
     ${row(tr('mem_use'), `<label class="inline"><input type="checkbox" data-mem="enabled" ${m.enabled ? 'checked' : ''}>${esc(tr('mem_enabled'))}</label>`)}
     ${row(tr('f_minFree'), `<input data-mem="minAvailableGB" type="number" min="0" step="0.5" value="${esc(m.minAvailableGB)}">`)}
     ${row(tr('f_maxUsed'), `<input data-mem="maxUsedPercent" type="number" min="1" max="100" value="${esc(m.maxUsedPercent)}">`)}
@@ -569,9 +923,10 @@ function memoryPaneHtml() {
 }
 
 function renderSettings(pane) {
-  $('#hdrMid').innerHTML = '';
+  setMid();
   $('#hdrTools').innerHTML = '';
-  if (!PANES.some(([id]) => id === pane)) pane = 'methods';
+  if (pane === 'memory') pane = 'connections'; // the memory check moved into a local LLM connection
+  if (!PANES.some(([id]) => id === pane)) pane = PANES[0][0];
   if ((SAVED_PANES.includes(pane) || READ_PANES.includes(pane)) && !sd) { $('#main').innerHTML = ''; loadSettings().then(() => renderSettings(pane)); return; }
   const cur = window.docketTheme.current();
   const cards = [['', 'tSystem', [PREVIEW.light, PREVIEW.dark]], ['light', 'tLight', [PREVIEW.light]], ['dark', 'tDark', [PREVIEW.dark]], ['green', 'tGreen', [PREVIEW.green]], ['g6', 'tPixel', [PREVIEW.g6]]]
@@ -582,12 +937,13 @@ function renderSettings(pane) {
       </span>`).join('')}</span>
       <span class="hint">${esc(tr(label))}</span></button>`).join('');
   const langs = Object.entries(LANGS).map(([id, label]) => `<button type="button" class="radio${lang === id ? ' on' : ''}" role="radio" aria-checked="${lang === id}" data-lang-pick="${id}"><span class="ring"></span>${esc(label)}</button>`).join('');
-  const body = pane === 'methods' ? methodsPane()
+  const body = pane === 'workspace'
+    ? `<h3>${esc(ws?.workspace.name || '')}</h3><p class="help">${esc(tr('ws_help'))}</p>
+      ${row(tr('ws_name'), `<input data-ws-name maxlength="40" value="${esc(sd.wsName)}">`)}`
+    : pane === 'methods' ? methodsPane()
     : pane === 'connections' ? connectionsPane()
-    : pane === 'registers' ? registersPane()
     : pane === 'tocReader' ? tocPane()
     : pane === 'skills' ? skillsPane()
-      : pane === 'memory' ? memoryPaneHtml()
         : pane === 'theme'
           ? `<h3>${esc(tr('theme'))}</h3><p class="help">${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`
           : pane === 'lang'
@@ -599,7 +955,7 @@ function renderSettings(pane) {
     ? `<div class="sfoot">${sd.error ? `<span class="note err">${esc(sd.error)}</span>` : sd.note ? `<span class="help">${esc(sd.note)}</span>` : ''}<span class="grow"></span><button class="btn btn-primary" type="button" data-act="saveSettings">${esc(tr('save'))}</button></div>` : '';
   const scroll = $('.settings-pane')?.scrollTop || 0;
   $('#main').innerHTML = `<div class="spage"><h2>${esc(tr('settings'))}</h2><div class="sbox"><div class="settings-body">
-    <nav class="settings-nav" aria-label="${esc(tr('settings'))}">${PANES.map(([id, label]) => `<a href="#settings/${id}" class="${pane === id ? 'on' : ''}">${esc(tr(label))}</a>`).join('')}</nav>
+    <nav class="settings-nav" aria-label="${esc(tr('settings'))}">${PANE_GROUPS.map(([group, panes]) => `<h5 class="nav-group">${esc(tr(group))}</h5>${panes.map(([id, label]) => `<a href="#settings/${id}" class="${pane === id ? 'on' : ''}">${esc(tr(label))}</a>`).join('')}`).join('')}</nav>
     <div class="settings-pane">${body}</div></div>${foot}</div></div>`;
   $('.settings-pane').scrollTop = scroll;
 }
@@ -607,8 +963,17 @@ function renderSettings(pane) {
 async function saveSettings() {
   sd.error = '';
   sd.note = '';
+  // The workspace's name is saved with the rest; the header follows it.
+  if (ws && sd.wsName.trim() !== ws.workspace.name) {
+    const n = await api('/api/workspaces', { method: 'PUT', body: { id: ws.workspace.id, name: sd.wsName } });
+    if (!n.ok) { sd.error = tr(n.data?.error === 'workspace_name' ? 'err_workspace_name' : 'failed'); return renderSettings(route().pane); }
+    await loadWorkspaces();
+    sd.wsName = ws.workspace.name;
+  }
   const r = await api('/api/settings', { method: 'PUT', body: { settings: sd.settings } });
-  if (!r.ok) {
+  if (!r.ok && r.data?.error === 'method_skill' && r.data.step) {
+    sd.error = tr('err_s_method_step', { method: sd.settings.methods[r.data.at]?.name || '', step: tr(`step_${r.data.step}`), why: problemText(r.data.problem) });
+  } else if (!r.ok) {
     sd.error = tr(`err_s_${r.data.error}`) === `err_s_${r.data.error}` ? tr('failed') : tr(`err_s_${r.data.error}`);
   } else {
     sd.settings = r.data.settings;
@@ -627,12 +992,16 @@ function settingsInput(el, redraw) {
     const f = el.dataset.m;
     if (f === 'timeoutMin') m.timeoutSec = Math.max(1, val) * 60;
     else m[f] = val;
-    if (f === 'connection') { m.model = ''; m.effort = st.connections.find((c) => c.id === val)?.kind === 'claude' ? '' : 'off'; }
+    if (f === 'connection') { m.model = ''; m.effort = ''; }
     if (f === 'model') { const info = sd.models[m.connection]?.find((x) => x.id === val); if (info?.context) m.contextTokens = info.context; }
+  } else if (el.dataset.ms || el.dataset.mstyle !== undefined) {
+    const m = st.methods.find((x) => x.id === sd.sel.method);
+    if (el.dataset.ms) m.steps = { ...m.steps, [el.dataset.ms]: val };
+    else if (val) m.steps = stepsFor(val);
   } else if (el.dataset.c) {
     const c = st.connections.find((x) => x.id === sd.sel.connection);
     c[el.dataset.c] = val;
-    if (['baseUrl', 'bin', 'kind'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
+    if (['bin', 'kind', 'baseUrl'].includes(el.dataset.c)) { delete sd.models[c.id]; delete sd.checks[c.id]; }
   } else if (el.dataset.toc) {
     st.tocReader[el.dataset.toc] = val;
     if (el.dataset.toc === 'connection') st.tocReader.model = '';
@@ -647,14 +1016,14 @@ function settingsAction(act) {
   const st = sd.settings;
   switch (act) {
     case 'addMethod': {
-      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: 'off', skill: (sd.skills.find((k) => k.name === 'study-notes') || sd.skills[0])?.name || '', language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
+      const m = { id: newId(), name: '', description: '', connection: st.connections[0].id, model: '', effort: '', steps: stepsFor(DEFAULT_STYLE), language: 'auto', contextTokens: 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
       st.methods.push(m);
       sd.sel.method = m.id;
       break;
     }
     case 'delMethod': st.methods = st.methods.filter((x) => x.id !== sd.sel.method); sd.sel.method = st.methods[0]?.id || null; break;
     case 'addConnection': {
-      const c = { id: newId(), kind: 'local', name: '', baseUrl: '', checkLoaded: true, jsonSchema: true };
+      const c = { id: newId(), kind: 'local', name: '' };
       st.connections.push(c);
       sd.sel.connection = c.id;
       break;
@@ -670,6 +1039,7 @@ function settingsAction(act) {
 // ---------- render ----------
 async function render() {
   $('#userName').textContent = user;
+  renderWorkspaces();
   $('#settingsLink').textContent = tr('settings');
   const r = route();
   if (r.view === 'settings') return renderSettings(r.pane);
@@ -692,8 +1062,15 @@ async function render() {
 // ---------- events ----------
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('#userMenu')) $('#userMenu').open = false;
+  if (!e.target.closest('#wsMenu')) $('#wsMenu').open = false;
   const t = e.target.closest('button, a, [data-overlay]');
   if (!t) return;
+  if (t.closest('#wsMenu nav')) {
+    $('#wsMenu').open = false;
+    if (t.dataset.wsCreate !== undefined) { modal = { type: 'ws', name: '', copyFrom: '' }; return renderWsDialog(); }
+    if (t.dataset.ws && t.dataset.ws !== ws?.workspace.id) switchWorkspace(t.dataset.ws);
+    return;
+  }
   if (t.matches('[data-overlay]')) { if (e.target === t && !modal?.busy) { modal = null; renderDialog(); } return; }
   if (t.closest('#userMenu nav')) $('#userMenu').open = false;
   const d = t.dataset;
@@ -705,19 +1082,31 @@ document.addEventListener('click', async (e) => {
     return render();
   }
   if (d.node && book) { ui.node = d.node; return renderBook(); }
-  if (d.regReset) { const [name, l] = d.regReset.split('|'); setRegister(name, l, undefined); return renderSettings('registers'); }
-  if (d.regAdd) { const l = $(`[data-reg-add-lang="${d.regAdd}"]`).value; setRegister(d.regAdd, l, ''); (sd.settings.registers[d.regAdd] ||= {})[l] = ''; return renderSettings('registers'); }
+  if (d.skInstall) return installCall('/api/skills/install', { target: d.skInstall });
+  if (d.skInstallAs) return installCall('/api/skills/install-as', { target: d.skInstallAs, name: d.name });
+  if (d.skCopy) return skillsCall(`/api/skills/${encodeURIComponent(d.skCopy)}/copy`, 'POST', { as: (sd.copyName || '').trim() });
+  if (d.act === 'pluginCheck' && sd) { sd.plugin = null; renderSettings('skills'); return loadPlugin(true); }
   if (d.selMethod) { sd.sel.method = d.selMethod; return renderSettings('methods'); }
   if (d.selSkill) { sd.sel.skill = d.selSkill; return renderSettings('skills'); }
   if (d.selConnection) { sd.sel.connection = d.selConnection; return renderSettings('connections'); }
   if (sd && ['addMethod', 'delMethod', 'addConnection', 'delConnection', 'checkConn', 'saveSettings'].includes(d.act)) return settingsAction(d.act);
   if (d.method) { ui.method = d.method; ui.startError = ''; return renderBook(); }
+  if (modal?.type === 'setup') {
+    if (d.setupPick) { modal.pick = d.setupPick; modal.model = ''; return renderSetup(); }
+    if (d.setupStyle) { modal.style = d.setupStyle; return renderSetup(); }
+    if (d.act === 'setupCheck') return setupCheck();
+  }
   switch (d.act) {
     case 'start': return startBook();
     case 'pause': return bookAction('pause');
     case 'resume': return bookAction('resume');
     case 'retry': return bookAction(`nodes/${encodeURIComponent(ui.node)}/retry`);
-    case 'add': modal = { type: 'add' }; return renderAdd();
+    case 'retryFailed': return retryFailed();
+    case 'fixLanguage': return fixLanguage();
+    case 'add': modal = { type: 'add' }; renderAdd(); return $('#addFiles').click();
+    case 'pickFiles': return $('#addFiles').click();
+    case 'deleteAsk': modal = { type: 'delete' }; return renderDialog();
+    case 'setup': return openSetup();
     case 'close': modal = null; return renderDialog();
     case 'attempts': return openAttempts();
     case 'resumOld': modal = { type: 'resumOld' }; return renderDialog();
@@ -730,20 +1119,38 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
-  if (sd && e.target.dataset.reg) { const [name, l] = e.target.dataset.reg.split('|'); return setRegister(name, l, e.target.value); }
+  if (modal?.type === 'setup' && e.target.dataset.setupUrl !== undefined) { modal.url = e.target.value; modal.urlModels = null; return; }
+  if (sd && e.target.dataset.wsName !== undefined) { sd.wsName = e.target.value; sd.note = ''; return; }
+  if (sd && e.target.dataset.skCopyName !== undefined) { sd.copyName = e.target.value; return; }
   if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false);
 });
-document.addEventListener('change', (e) => { if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true); });
+document.addEventListener('change', (e) => {
+  if (modal?.type === 'setup' && e.target.dataset.setupModel !== undefined) { modal.model = e.target.value; return renderSetup(); }
+  if (e.target.id === 'addFiles') return addFiles(e.target.files);
+  if (sd && e.target.dataset.skillsPlace !== undefined) return skillsCall('/api/skills/place', 'PUT', { place: e.target.value });
+  if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true);
+});
 
 document.addEventListener('submit', (e) => {
-  if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }
+  if (e.target.id === 'addForm') e.preventDefault();
+  if (e.target.id === 'deleteForm') { e.preventDefault(); if (!modal?.busy) submitDelete(); }
+  if (e.target.id === 'setupForm') { e.preventDefault(); if (!modal?.busy) submitSetup(); }
+  if (e.target.id === 'wsForm') { e.preventDefault(); if (!modal?.busy) submitWs(); }
   if (e.target.id === 'remakeForm') { e.preventDefault(); if (!modal?.busy) submitRemake(); }
   if (e.target.id === 'cancelForm') { e.preventDefault(); if (!modal?.busy) submitCancel(); }
   if (e.target.id === 'resumOldForm') { e.preventDefault(); if (!modal?.busy) submitResumOld(); }
   if (e.target.id === 'resumForm') { e.preventDefault(); if (!modal?.busy) submitResum(); }
 });
 
-// Going to another page closes the add dialog, unless a file is being read (it then opens that book).
+// A folded part of the settings remembers whether it is open; the skills fold reads its files once opened.
+document.addEventListener('toggle', (e) => {
+  const key = e.target.dataset?.fold;
+  if (!sd || !key || e.target.open === sd.open.has(key)) return;
+  if (e.target.open) sd.open.add(key); else sd.open.delete(key);
+  if (key === 'skills-own' && e.target.open) renderSettings('skills');
+}, true);
+
+// Going to another page closes a dialog, unless it is busy (books being added go on, and one opens at the end).
 window.addEventListener('hashchange', () => {
   if (modal && !modal.busy) { modal = null; renderDialog(); }
   render();
@@ -752,5 +1159,6 @@ window.addEventListener('hashchange', () => {
 (async () => {
   const r = await api('/api/auth');
   user = r.data.user || '';
+  if (user) await loadWorkspaces();
   render();
 })();

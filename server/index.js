@@ -3,16 +3,17 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { DATA_DIR, ROOT, WEB_DIR, allowedRoots, portFromArgs } from './paths.js';
+import { DATA_DIR, ROOT, WEB_DIR, agentHomes, portFromArgs } from './paths.js';
 import { createAuth } from './auth.js';
 import { Books } from './books.js';
 import { Work } from './work.js';
 import { Skills } from './skills.js';
-import { Processor } from './processor.js';
+import { Processor, newTurns } from './processor.js';
 import { Runs } from './runs.js';
 import { listMethods } from './methods.js';
 import { makeProvider } from './providers/index.js';
-import { Settings, settingsRoutes } from './settings.js';
+import { AppSettings, Settings, settingsRoutes } from './settings.js';
+import * as workspaces from './workspaces.js';
 import { memoryNow, memoryWait } from './memory.js';
 import { makeTocReader } from './tocreader.js';
 
@@ -42,10 +43,8 @@ windowsOwnerOnly(DATA_DIR);
 
 // ---------- HTTP plumbing ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.json': 'application/json' };
-// Pages that may show this app in a frame: itself and the page on port 4600, nothing else.
-// X-Frame-Options can't list pages, so CSP alone does it.
-const FRAME_ANCESTORS = process.env.DOCKET_FRAME_ANCESTORS || "'self' http://localhost:4600 http://127.0.0.1:4600";
-const CSP = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors ${FRAME_ANCESTORS}`;
+// No other page may show this app in a frame (frame-ancestors 'self').
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'";
 const BASE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer' };
 
 function send(res, status, body) {
@@ -90,19 +89,69 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
-const books = new Books(path.join(DATA_DIR, 'books'), { roots: allowedRoots() });
-const work = new Work(path.join(DATA_DIR, 'books'));
-const settings = new Settings(path.join(DATA_DIR, 'settings.json'));
-const skills = new Skills([{ dir: path.join(ROOT, 'skills'), source: 'app' }, { dir: path.join(DATA_DIR, 'skills'), source: 'user' }], () => settings.get().registers);
-const processor = new Processor({ books, work, skills, providerFor: makeProvider, waitCheck: (book, provider) => memoryWait(settings.get().memory, provider) });
-const runs = new Runs({ books, work, skills, processor, methods: () => listMethods(process.env, settings.methods()) });
-const settingsRoute = settingsRoutes(settings, { skills, memoryNow, makeConnection: (connection) => makeProvider({ connection, model: '' }) });
-books.describe = (b) => runs.describe(b);
-books.readToc = makeTocReader(() => {
-  const t = settings.get().tocReader;
-  return t?.connection ? { connection: settings.get().connections.find((c) => c.id === t.connection) || null, model: t.model } : null;
-}, makeProvider);
-books.details = (b) => runs.details(b);
+// ---------- workspaces ----------
+// Each workspace (workspaces.js) is a world of its own: bookshelf, settings, skills, records and a processor.
+// The account, the memory check and the turns of model calls are the PC's.
+const app = new AppSettings(workspaces.appFile(DATA_DIR));
+const turns = newTurns();
+const worlds = new Map(); // id -> world
+
+function openWorld({ id, name }) {
+  const dir = workspaces.dataOf(DATA_DIR, id);
+  const runsDir = path.join(dir, 'runs');
+  const books = new Books(path.join(dir, 'books'));
+  const work = new Work(path.join(dir, 'books'));
+  const settings = new Settings(path.join(dir, 'settings.json'), app);
+  const skills = new Skills({
+    appDir: path.join(ROOT, 'skills'), dataDir: path.join(dir, 'skills'), places: agentHomes(),
+    where: () => settings.get().skillsFrom, installedFile: path.join(DATA_DIR, 'skills-installed.json'),
+  });
+  // A local LLM connection with no records folder of its own keeps them in the workspace's runs/.
+  const withRuns = (c) => (c ? { ...c, defaultRunsDir: runsDir } : c);
+  // A book keeps a copy of its method; its connection is the one in the settings now, when it is still
+  // there, so a connection switched to another kind applies to the books that use it.
+  const providerFor = (method) => makeProvider({ ...method, connection: withRuns(settings.get().connections.find((c) => c.id === method?.connection?.id) || method?.connection) });
+  const processor = new Processor({ books, work, skills, providerFor, turns, waitCheck: (book, provider) => memoryWait(settings.get().memory, provider) });
+  const runs = new Runs({ books, work, skills, processor, methods: () => listMethods(process.env, settings.methods()) });
+  const settingsRoute = settingsRoutes(settings, { skills, memoryNow, runsDir, makeConnection: (connection) => makeProvider({ connection: withRuns(connection), model: '' }) });
+  books.describe = (b) => runs.describe(b);
+  books.readToc = makeTocReader(() => {
+    const t = settings.get().tocReader;
+    return t?.connection ? { connection: withRuns(settings.get().connections.find((c) => c.id === t.connection)) || null, model: t.model } : null;
+  }, makeProvider);
+  books.details = (b) => runs.details(b);
+  const world = { id, name, books, runs, settingsRoute, processor };
+  worlds.set(id, world);
+  return world;
+}
+
+for (const w of workspaces.list(DATA_DIR)) openWorld(w);
+
+/**
+ * GET /api/workspaces: the one the page shows and the list; POST: a new one ({ name, copyFrom }), started at once;
+ * PUT: a new name ({ id, name }).
+ */
+async function workspaceRoute(req, world, body) {
+  const list = () => workspaces.list(DATA_DIR);
+  if (req.method === 'GET') return { status: 200, body: { workspace: { id: world.id, name: world.name }, workspaces: list() } };
+  try {
+    const b = (await body()) || {};
+    if (req.method === 'POST') {
+      const item = workspaces.create(DATA_DIR, { name: b.name, copyFrom: workspaces.validId(b.copyFrom) ? b.copyFrom : '' });
+      openWorld(item).processor.start();
+      return { status: 200, body: { workspace: item, workspaces: list() } };
+    }
+    if (req.method === 'PUT') {
+      if (!worlds.has(b.id)) return { status: 404, body: { error: 'not_found' } };
+      worlds.get(b.id).name = workspaces.rename(DATA_DIR, b.id, b.name);
+      return { status: 200, body: { workspaces: list() } };
+    }
+  } catch (e) {
+    if (e.message === 'invalid name') return { status: 400, body: { error: 'workspace_name' } };
+    throw e;
+  }
+  return { status: 405, body: { error: 'method' } };
+}
 
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
@@ -116,7 +165,10 @@ async function handleApi(req, res, url) {
   if (signIn) return send(res, signIn.status, signIn.body);
   if (!auth.apiUser(req)) return send(res, 401, { error: 'signin' });
   const body = () => readBody(req);
-  const r = await books.route(req, url.pathname, body) || await runs.route(req, url.pathname, body) || await settingsRoute(req, url.pathname, body);
+  // Every call is for the workspace the page shows (it sends the id); an unknown one gets the first.
+  const w = worlds.get(String(req.headers['x-docket-workspace'] || '')) || worlds.values().next().value;
+  const r = url.pathname === '/api/workspaces' ? await workspaceRoute(req, w, body)
+    : await w.books.route(req, url.pathname) || await w.runs.route(req, url.pathname, body) || await w.settingsRoute(req, url.pathname, body);
   return r ? send(res, r.status, r.body) : send(res, 404, { error: 'not_found' });
 }
 
@@ -143,7 +195,7 @@ server.on('error', (e) => {
 server.listen(PORT, '127.0.0.1', () => {
   // Make the setup code before announcing the server, so it exists once the address is printed
   const code = !auth.hasAccount() && auth.setupCode();
-  processor.start();
+  for (const w of worlds.values()) w.processor.start();
   console.log(`docket-notebooks: http://127.0.0.1:${PORT}`);
   if (code) console.log(`Create the account: http://127.0.0.1:${PORT}/?setup=${code}`);
 });

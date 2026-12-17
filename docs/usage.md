@@ -4,59 +4,53 @@ How to use docket-notebooks once it runs. For installing, see [Setup](setup.md).
 
 ## Adding a book
 
-**Add a book** takes the full path of a file on this PC: a PDF with a text layer, a `.txt` file or a Markdown file. The file is not copied: docket-notebooks reads its text once, keeps that copy in `data/books/<id>/text/`, and works from it from then on. Adding the same file again opens the book you already have.
+**Add a book** opens your browser's file dialog. Pick a PDF with a text layer, a `.txt` file or a Markdown file, or several at once; the list shows each one as it is read. The app reads each file's text once and works from that copy. Adding the same file again, under any name, gives the book you already have. A scanned PDF without a text layer can't be summarized; there is no OCR.
 
-A PDF that is a scan without a text layer is listed as one that can't be summarized. There is no OCR.
+**Delete book**, at the top of a book's page, removes the book from the app with its text, contents and summaries. It can't be undone. The file on your PC and the run records stay.
 
 ## Contents
 
-Before a book is started, its page shows the contents on the left and, on the right, where they came from and how many parts will be summarized. They come from, in order:
+Before a book is started, its page shows the contents, where they came from and how many parts will be summarized. They come from the PDF's bookmarks or the Markdown headings. For a PDF without bookmarks, they come from the book's own contents page, read by the model under **Settings › Contents reading**, or else from the lines in larger type, or else from groups of 20 pages. A paper gets one part per section (Abstract, Introduction, ...), found by the usual section names even when the headings are set in the body size. Parts such as the index or the bibliography are shown struck through and not summarized.
 
-1. the PDF's bookmarks, or the headings of a Markdown file;
-2. for a PDF without bookmarks, the book's own contents page, read by the model chosen under **Settings › Contents reading**, matched to the lines set in larger type;
-3. the lines in larger type alone;
-4. groups of 20 pages.
-
-The contents page is looked for in the first 30 pages (a third of a short book), and at the end only when a page there is titled as contents, so an index is not taken for it. Parts such as the contents, the index, the bibliography or the acknowledgments are not summarized; they are shown struck through.
-
-There is no editing of the contents by hand. When they look wrong, press **Make the contents again**: they are made again from the book's text with the current rules and model. On a book already started, this throws its summaries away and goes back to before the start.
+The contents can't be edited by hand. When they look wrong, press **Make the contents again**. On a book already started, this throws its summaries away.
 
 ## Summarizing
 
-Pick a summary method and press **Start**. The book is planned as units, one model call each, and worked through one unit at a time, for all books in the order they were started:
+Pick a summary method and press **Start**. Long parts are read in pieces, chapters are written from their sections, and the book summary comes last. Books are worked through one model call at a time, in the order they were started. The method is copied onto the book when it starts, so later changes to the method don't affect it.
 
-- a part that fits in one call is summarized from its text;
-- a longer part is read in pieces, and its notes are joined from the pieces' notes;
-- a chapter is written from its sections' summaries and its own opening;
-- the book summary comes last, from the chapters'.
-
-No call joins more than four summaries. When a part has more, they are first joined in groups of up to four. A group is only a step on the way: it keeps each part's main claims and conclusions, and is not shown on its own.
-
-The method is copied onto the book when it starts, so changing it in the settings later does not change a book in progress.
-
-The list shows each book's progress and where it stands: queued, running, waiting for memory or for the server, paused, has failures, done or canceled. A book page shows the same for each part; a part that is waiting says why when you open it. The page shows the latest state when you reload it.
+The book list and each book's page show where things stand: queued, running, waiting, paused, has failures, done or canceled. Open a waiting part to see why it waits.
 
 - **Pause** lets the running call finish and starts no more; **Resume** goes on.
-- **Cancel** stops for good: the running call is stopped, parts that have notes keep them, and parts not written yet are left out.
-- **Try again** on a failed part puts it back in line.
+- **Cancel** stops for good. Parts that have notes keep them; the rest are left out.
+- **Try again** puts a failed part back in line. **Try all failed parts again** does that for every failed part.
 
-A part above a failed one cannot be finished, and waits. Opening it lists the failed parts it waits for; choose one to open it and try it again.
+A part above a failed one waits for it. Opening it lists the failed parts it waits for.
 
 ## Reading
 
-Opening a summarized part shows its notes: the opening paragraphs, the points under each heading with their details, terms worth knowing and the closing paragraph. Once a part is summarized, the contents show its title in the output language; the book's own title shows on hover. Once the book summary is written, the list and the book page show the book's title in the output language, with the original after a slash.
+Opening a summarized part shows its notes. Once summarized, parts and the book show their titles in the output language.
 
-- **Attempts** shows what the notes were made with (method, model, skill and version, when, how long) and every try of the part, with the raw answer.
-- **Summarize again** writes the part again from the book's text with the same method. An optional reason goes to the model as a hint. The current notes stay until the new ones are in; the parts above are not written again.
+- **Attempts** shows what the notes were made with and every try, with the raw answer.
+- **Summarize again** writes the part again with the same method. An optional reason goes to the model as a hint. The parts above are not written again.
 
-When a skill gets a new version of what a part was written with (its shared instructions, or the file for that kind of part), or its register is changed in the settings, parts written before are marked as written with an earlier version, and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them, the parts first and the book summary last.
+When a skill a part was written with changes, the part is marked as written with an earlier version ([skills](skills.md#when-a-skill-changes)), and the book list shows **Can be summarized again**. **Summarize old parts again** writes them again together with every part above them.
+
+## Workspaces
+
+A workspace is a separate world on one PC, for example work and personal: its own bookshelf, connections, summary methods, contents reading, skills and run records. The switcher in the middle of the header shows the current one, switches to another, and creates new ones. A new workspace can start with a copy of another one's settings; its books are not copied. The account, the theme, the language and the memory check are shared, and model calls run one at a time across all workspaces.
 
 ## Settings
 
-- **Summary methods**: name, use, connection, model, reasoning (on or off for a local model; low to max for Claude Code), skill, output language, and limits: context, longest answer and time per call.
-- **Connections**: a local model server (its address on this PC; call loaded models only; answer in a JSON schema) or Claude Code (its command).
-- **Skills**: the skills you can pick, with their files to read.
+The menu has two groups. Every setting belongs to the current workspace, except those marked **All workspaces**.
+
+Basics:
+
+- **Summary methods**: the connection, the model, the style of the notes and the output language. **Connect an AI** makes a connection and a method in one go. Under **Advanced settings**: the reasoning level, the step skill of each step, and limits on context, answer length and time per call.
+- **Language**, **Theme**, **Account**.
+
+Advanced:
+
+- **Connections**: a local LLM with its model server address, or Claude Code with its command. Under **Advanced settings**: where run records go ([setup](setup.md#run-records)) and, for a local LLM, the memory check (all workspaces): the free memory needed before each call to a model on this PC.
+- **Skills**: the styles the notes can be written in. Under **Change the skills yourself**: the skills and their files, **Copy to customise**, where your own skills are read from, whether the Claude Code plugin is installed, and installing the app's skills into the Agent Skills folder ([skills](skills.md)).
 - **Contents reading**: the connection and model that read contents pages, or none.
-- **Registers**: the register instruction skills use, per output language. Your changes are saved in your settings and used before the app's text for that language.
-- **Memory**: the limits checked before each call to a model on this PC.
-- **Language**, **Theme**, **Account**: as in the other docket apps.
+- **This workspace**: its name.

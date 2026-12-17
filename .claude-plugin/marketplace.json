@@ -1,0 +1,12 @@
+{
+  "name": "docket-notebooks",
+  "owner": { "name": "ruridev" },
+  "description": "docket-notebooks' skills as a Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "docket-notebooks",
+      "source": "./",
+      "description": "The summary skills of docket-notebooks: notes of a book, part by part, in four styles."
+    }
+  ]
+}

@@ -1,5 +1,6 @@
-// The call for one unit: the skill's shared instructions as the system message, the level's prompt
-// with the book's text or the earlier results as the user message, and the output schema.
+// The call for one unit, from its step skill (skills.js compose): the step's own instructions as the system
+// message; as the user message, the instructions of the skills the step uses, each between <skill> markers,
+// then the step's prompt.md with the book's text or the earlier results; and the output schema.
 // Book text and earlier results go between <source> markers, as data.
 import { OUTPUTS } from './outputs.js';
 import { fill } from './skills.js';
@@ -9,6 +10,9 @@ const LANGUAGES = { ko: 'Korean', ja: 'Japanese', en: 'English', zh: 'Chinese', 
 export const languageName = (code) => LANGUAGES[code] || 'the language of the book';
 
 const source = (s) => `<source>\n${s.replace(/<\/?source>/gi, '')}\n</source>`;
+
+/** The skills a step uses, as the run gets them: each one's instructions between <skill> markers, in order. */
+export const usesText = (uses) => uses.map((u) => `<skill name="${u.name}" layer="${u.layer}">\n${u.body.replace(/<\/?skill\b[^>]*>/gi, '')}\n</skill>`).join('\n\n');
 
 /** Notes (any output shape) as plain text, to pass on to the next level. */
 export function outputText(output, d) {
@@ -60,11 +64,12 @@ export function nodePath(toc, id, label = nodeName) {
 }
 
 /**
- * book: the book (toc, method, title), pages: its text, plan, unit, skill, results: unitId -> result.
+ * book: the book (toc, method, title), pages: its text, plan, unit, skill: the recipe of the unit's step
+ * (skills.js compose), results: unitId -> result.
  * Returns { system, user, schema, output }.
  */
 export function buildCall({ book, pages, plan, unit, skill, results, hint = '', label }) {
-  const output = unit.kind === 'chunk' ? 'notes' : skill.output;
+  const output = skill.output;
   const language = languageName(book.method.language);
   const vars = {
     book_title: book.title,
@@ -99,7 +104,7 @@ export function buildCall({ book, pages, plan, unit, skill, results, hint = '', 
 Also give title: ${named}, in ${language}: translated when it is in another language, unchanged when it is already in ${language}. Keep numbering such as "Chapter 1" in the translated form.` : '';
   return {
     system: fill(skill.system, vars),
-    user: fill(skill.prompts[unit.kind], vars) + titleAsk + (unit.group ? GROUP_ASK : ''),
+    user: (skill.uses.length ? `${usesText(skill.uses)}\n\n` : '') + fill(skill.prompt, vars) + titleAsk + (unit.group ? GROUP_ASK : ''),
     schema,
     output,
     titled: Boolean(named),
