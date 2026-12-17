@@ -2,8 +2,7 @@
 //   connections  where summaries are written: { id, kind: 'local', name, baseUrl, runsDir } (a local LLM: an
 //                OpenAI-compatible server at baseUrl, such as http://127.0.0.1:8080/v1; runsDir: where each call's
 //                record goes, '' for <data>/runs) or { id, kind: 'claude', name, bin } (Claude Code; the command,
-//                found on PATH when left out). Connections saved as OpenCode or Hermes Agent ones, or as the first
-//                'local' kind, are read as local LLMs at the same server.
+//                found on PATH when left out).
 //   methods      summary methods: { id, name, description, connection, model, effort, steps, language,
 //                contextTokens, maxOutputTokens, timeoutSec }; steps: the step skill of each step of the flow,
 //                { part, piece, join, book } (layers.js). A method saved before the layers named one skill
@@ -12,7 +11,7 @@
 //   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
 //                connection '' for none (headings only)
 //   skillsFrom   where skills are read from first: 'app', 'claude' (Claude Code) or 'agents' (the Agent Skills folder,
-//                ~/.agents/skills); saved 'opencode' or 'hermes' read as 'app'
+//                ~/.agents/skills)
 // Nothing secret is kept here. Everything the page sends is checked field by field; anything else is dropped.
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -135,12 +134,6 @@ export class Settings {
     delete this.value.registers;
     // Methods saved before the layers name one skill: read as step skills, saved with them next time.
     this.value.methods = this.value.methods.map(migrateMethod);
-    this.value.connections = this.value.connections.map(migrateConnection);
-    // Skills read from OpenCode or Hermes Agent, which no connection runs any more: from the app's and the workspace's
-    if (!PLACES.includes(this.value.skillsFrom)) this.value.skillsFrom = 'app';
-    // Reasoning levels belonged to Hermes; a local LLM takes none.
-    const local = new Set(this.value.connections.filter((c) => c.kind === 'local').map((c) => c.id));
-    this.value.methods = this.value.methods.map((m) => (local.has(m.connection) && m.effort ? { ...m, effort: '' } : m));
   }
 
   get() { return this.app ? { ...this.value, memory: this.app.value.memory } : this.value; }
@@ -157,17 +150,6 @@ export class Settings {
   methods() {
     return this.value.methods.map((m) => ({ ...m, connection: this.value.connections.find((c) => c.id === m.connection) })).filter((m) => m.connection);
   }
-}
-
-/**
- * A connection saved as OpenCode or Hermes Agent (which reached a local model at baseUrl), or as the first 'local'
- * kind (whose address had no /v1), as a local LLM at the same server. Others as they are.
- */
-export function migrateConnection(c) {
-  if (!['opencode', 'hermes', 'local'].includes(c?.kind)) return c;
-  let baseUrl = String(c.baseUrl || '');
-  if (c.kind === 'local' && isServerUrl(baseUrl) && ['', '/'].includes(new URL(baseUrl).pathname)) baseUrl = `${baseUrl.replace(/\/+$/, '')}/v1`;
-  return { id: c.id, kind: 'local', name: c.name, baseUrl, ...(c.runsDir && { runsDir: c.runsDir }) };
 }
 
 /** A folder as the settings page shows it: under the home folder as ~/... */

@@ -1,7 +1,7 @@
 // Settings as the page sends them, the memory check, and the settings API with a stand-in model server.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSettings, DEFAULTS, Settings, migrateConnection, settingsRoutes, stepProblemFor } from '../server/settings.js';
+import { checkSettings, DEFAULTS, Settings, settingsRoutes, stepProblemFor } from '../server/settings.js';
 import { makeProvider } from '../server/providers/index.js';
 import { Skills } from '../server/skills.js';
 import { memoryWait } from '../server/memory.js';
@@ -28,7 +28,6 @@ test('settings are checked field by field', () => {
   // A model server is given as an http(s) address, and a local LLM needs a model for each method.
   assert.deepEqual(checkSettings({ connections: [{ ...conn, baseUrl: 'file:///etc/passwd' }] }), { error: 'base_url', at: 0 });
   assert.deepEqual(checkSettings({ connections: [conn], methods: [{ ...method, model: '' }] }, CHECK), { error: 'method_model', at: 0 });
-  assert.equal(checkSettings({ connections: [{ ...conn, kind: 'hermes' }] }).error, 'connection');
   assert.equal(checkSettings({ connections: [{ ...conn, bin: 'x' }] }).settings.connections[0].bin, undefined);
   assert.equal(checkSettings({ connections: [{ id: 'c2', kind: 'claude', name: 'C', baseUrl: 'http://x' }] }).settings.connections[0].baseUrl, undefined);
   const odd = checkSettings({ connections: [conn], methods: [{ ...method, effort: 'max', contextTokens: -5, extra: 1 }] }, CHECK).settings.methods[0];
@@ -46,28 +45,6 @@ test('the memory check holds back only providers on this PC, by free memory and 
   assert.equal(await memoryWait(rules, local, at(8, 50)), null);
   assert.equal(await memoryWait(rules, { usesLocalMemory: false }, at(1, 99)), null);
   assert.equal(await memoryWait({ ...rules, enabled: false }, local, at(1, 99)), null);
-});
-
-test('connections saved as OpenCode, Hermes Agent or the first local kind are read as local LLMs at the same server', () => {
-  const file = path.join(tmpDir('old-settings'), 'settings.json');
-  fs.writeFileSync(file, JSON.stringify({
-    connections: [
-      { id: 'c1', kind: 'opencode', name: 'OpenCode', bin: 'opencode', baseUrl: 'http://127.0.0.1:8080/v1' },
-      { id: 'c2', kind: 'hermes', name: 'Hermes', bin: 'hermes', baseUrl: '', runsDir: '~/runs' },
-      { id: 'c3', kind: 'local', name: 'Direct', baseUrl: 'http://127.0.0.1:8080', checkLoaded: true, jsonSchema: true },
-      { id: 'c4', kind: 'claude', name: 'Claude', bin: 'claude' },
-    ],
-    methods: [{ ...method, connection: 'c2', effort: 'high' }, { ...method, id: 'm2', connection: 'c4', effort: 'high' }],
-  }));
-  const saved = new Settings(file).get();
-  assert.deepEqual(saved.connections, [
-    { id: 'c1', kind: 'local', name: 'OpenCode', baseUrl: 'http://127.0.0.1:8080/v1' },
-    { id: 'c2', kind: 'local', name: 'Hermes', baseUrl: '', runsDir: '~/runs' },
-    { id: 'c3', kind: 'local', name: 'Direct', baseUrl: 'http://127.0.0.1:8080/v1' },
-    { id: 'c4', kind: 'claude', name: 'Claude', bin: 'claude' },
-  ]);
-  assert.deepEqual(saved.methods.map((m) => m.effort), ['', 'high']);
-  assert.deepEqual(migrateConnection({ id: 'c5', kind: 'local', name: 'L', baseUrl: 'http://127.0.0.1:8070/llm/v1' }).baseUrl, 'http://127.0.0.1:8070/llm/v1');
 });
 
 let s;
@@ -91,7 +68,7 @@ test('saved summary methods are offered for starting, and a connection can be ch
   // A server that isn't there, and one not set.
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: 'http://127.0.0.1:9/v1' } } })).data.error, 'server_unreachable');
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: '' } } })).data.error, 'no_server');
-  assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'opencode' }] } } })).status, 400);
+  assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'cloud' }] } } })).status, 400);
 });
 
 test('first-run setup lists the usual local model servers that answer, with their models, and saves nothing', async () => {
@@ -109,14 +86,8 @@ test('first-run setup lists the usual local model servers that answer, with thei
   assert.equal(fs.existsSync(path.join(dir, 'settings.json')), false);
 });
 
-test('where skills are read from is the app or Claude Code; OpenCode or Hermes saved earlier is read as the app', () => {
+test('where skills are read from is the app or Claude Code, and anything else is the app', () => {
   assert.equal(checkSettings({ skillsFrom: 'claude' }).settings.skillsFrom, 'claude');
-  for (const old of ['hermes', 'opencode']) {
-    assert.equal(checkSettings({ skillsFrom: old }).settings.skillsFrom, 'app');
-    const file = path.join(tmpDir('old-place'), 'settings.json');
-    fs.writeFileSync(file, JSON.stringify({ skillsFrom: old }));
-    assert.equal(new Settings(file).get().skillsFrom, 'app');
-  }
   assert.equal(checkSettings({ skillsFrom: '../x' }).settings.skillsFrom, 'app');
   assert.equal(checkSettings({}).settings.skillsFrom, 'app');
 });
@@ -181,7 +152,7 @@ test('the settings page installs the app’s skills into the Agent Skills folder
     const all = got.skills.length;
     assert.deepEqual([got.installs.agents.skills.length, got.installs.agents.skills.every((s) => s.state === 'missing')], [all, true]);
     assert.ok(!fs.existsSync(agents), 'nothing is written until asked');
-    for (const place of ['hermes', 'opencode', 'agents']) assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place } })).status, 400, place);
+    for (const place of ['nope', 'agents']) assert.equal((await app.call('/api/skills/place', { method: 'PUT', body: { place } })).status, 400, place);
     assert.equal((await app.call('/api/skills/install', { method: 'POST', body: { target: 'claude' } })).status, 400);
     const put = (await app.call('/api/skills/install', { method: 'POST', body: { target: 'agents' } })).data;
     assert.deepEqual([put.installed.length, put.installs.agents.skills.every((s) => s.state === 'current'), put.skillPlaces.places.agents.available], [all, true, true]);
