@@ -221,14 +221,31 @@ function recordPlaces(runsDir) {
   return { claude: shownPath(path.join(agentHomes().claude, 'projects', recordFolderOf(CLAUDE_WORK_DIR))), local: shownPath(runsDir) };
 }
 
+// Where model servers listen by default on this PC: LM Studio, Ollama, llama-server. Only these fixed addresses are tried.
+export const SETUP_SERVERS = ['http://127.0.0.1:1234/v1', 'http://127.0.0.1:11434/v1', 'http://127.0.0.1:8080/v1'];
+
 /**
- * GET /api/settings, PUT /api/settings, POST /api/connections/check (the models a connection's server has),
+ * What the first-run setup can offer: whether the Claude Code command is here, and which of the usual local model
+ * servers answer, each with its models. Nothing is saved; the page saves what the user picks with PUT /api/settings.
+ */
+async function detect(makeConnection, servers) {
+  const models = (connection) => makeConnection(connection).models().catch(() => null);
+  const [claude, ...local] = await Promise.all([models({ kind: 'claude', name: 'Claude Code', bin: 'claude' }),
+    ...servers.map((baseUrl) => models({ kind: 'local', name: 'Local LLM', baseUrl }))]);
+  return {
+    claude: claude ? { models: claude } : null,
+    local: servers.map((baseUrl, i) => ({ baseUrl, models: local[i] })).filter((s) => s.models?.length),
+  };
+}
+
+/**
+ * GET /api/settings, PUT /api/settings, POST /api/setup/detect (first-run setup), POST /api/connections/check (the models a connection's server has),
  * the skills: GET /api/skills/<name>, PUT /api/skills/place, POST /api/skills/<name>/copy, POST /api/skills/install,
  * POST /api/skills/install-as, GET /api/skills/plugin.
  * skills: server/skills.js; memoryNow: server/memory.js; makeConnection(connection): a provider for it;
  * runsDir: where a local LLM connection with no folder of its own keeps its records.
  */
-export function settingsRoutes(settings, { skills, memoryNow, makeConnection, runsDir = localRunsDir('') }) {
+export function settingsRoutes(settings, { skills, memoryNow, makeConnection, runsDir = localRunsDir(''), setupServers = SETUP_SERVERS }) {
   const setPlace = (place) => settings.save({ ...settings.get(), skillsFrom: place });
   // Each skill with its layer, input, output and the skills it uses, so the page offers each step only the step
   // skills that fit it.
@@ -293,6 +310,9 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection, ru
         // The folder only when it is outside the app; why the environment's copy was passed over, when it was.
         dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null,
       } } };
+    }
+    if (pathname === '/api/setup/detect' && req.method === 'POST') {
+      return { status: 200, body: await detect(makeConnection, setupServers) };
     }
     if (pathname === '/api/connections/check' && req.method === 'POST') {
       const c = (await body())?.connection;

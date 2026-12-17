@@ -251,7 +251,7 @@ function startPane() {
   </div>
   <div class="start"><h2>${esc(tr('startTitle'))}</h2>
     ${list.length ? `<div class="radios" role="radiogroup">${list.map((m) => `<button type="button" class="radio${ui.method === m.id ? ' on' : ''}" role="radio" aria-checked="${ui.method === m.id}" data-method="${esc(m.id)}"><span class="ring"></span><span><b>${esc(m.name)}</b>${m.description ? `<span class="desc">${esc(m.description)}</span>` : ''}</span></button>`).join('')}</div>`
-    : `<p class="muted">${esc(tr('noMethods'))}</p><p><a class="btn" href="#settings/methods">${esc(tr('toSettings'))}</a></p>`}
+    : setupCard()}
     ${ui.startError ? `<p class="note err">${esc(ui.startError)}</p>` : ''}
     ${list.length ? `<button class="btn btn-primary" type="button" data-act="start" ${ui.method ? '' : 'disabled'}>${esc(tr('start'))}</button>` : ''}</div>`;
 }
@@ -367,6 +367,7 @@ function renderDialog() {
   if (!modal) { $('#modal').innerHTML = ''; return; }
   if (modal.type === 'add') return renderAdd();
   if (modal.type === 'ws') return renderWsDialog();
+  if (modal.type === 'setup') return renderSetup();
   const head = (title) => `<div class="dlg-head"><h2>${esc(title)}</h2><span class="grow"></span><button class="btn btn-sm" type="button" data-act="close">${esc(tr('close'))}</button></div>`;
   if (modal.type === 'attempts') {
     $('#modal').innerHTML = `<div class="overlay" data-overlay><section class="dlg att-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('attempts'))}">${head(tr('attempts'))}<div class="dlg-body">${attemptsBody()}</div></section></div>`;
@@ -454,6 +455,103 @@ async function submitResum() {
   renderBook();
 }
 
+// ---------- first-run setup: pick an AI found on this PC and a style; it makes the connection and the method ----------
+/** The way into the setup where a summary method is missing. */
+const setupCard = () => `<div class="setup-card"><p>${esc(tr('setup_card'))}</p><p><button class="btn btn-primary" type="button" data-act="setup">${esc(tr('setup_open'))}</button></p></div>`;
+
+// modal for the setup: { type: 'setup', found: null while looking | { claude, local }, pick: 'claude' | a server address | 'custom',
+// url (the address typed for custom), urlModels, model, style, busy, error }
+async function openSetup() {
+  if (!sd) await loadSettings();
+  modal = { type: 'setup', found: null, pick: '', url: '', urlModels: null, model: '', style: DEFAULT_STYLE, busy: false, error: '' };
+  renderSetup();
+  const r = await api('/api/setup/detect', { method: 'POST' });
+  if (modal?.type !== 'setup') return;
+  modal.found = r.ok ? r.data : { claude: null, local: [] };
+  modal.pick = modal.found.claude ? 'claude' : modal.found.local[0]?.baseUrl || 'custom';
+  renderSetup();
+}
+
+/** The models of what is picked: Claude Code's aliases, a found server's models, or those of the typed address. */
+function setupModels() {
+  const f = modal.found;
+  if (modal.pick === 'claude') return f.claude.models;
+  if (modal.pick === 'custom') return modal.urlModels || [];
+  return f.local.find((x) => x.baseUrl === modal.pick)?.models || [];
+}
+
+function renderSetup() {
+  const f = modal.found;
+  const radio = (value, title, desc) => `<button type="button" class="radio${modal.pick === value ? ' on' : ''}" role="radio" aria-checked="${modal.pick === value}" data-setup-pick="${esc(value)}"><span class="ring"></span><span><b>${esc(title)}</b>${desc ? `<span class="desc">${esc(desc)}</span>` : ''}</span></button>`;
+  let body;
+  // A local LLM needs a model: the first one the server lists until another is picked.
+  if (f && modal.pick !== 'claude' && !modal.model) modal.model = setupModels()[0]?.id || '';
+  if (!f) body = `<p class="muted">${esc(tr('setup_looking'))}</p>`;
+  else {
+    const picks = [
+      ...(f.claude ? [radio('claude', tr('kind_claude'), tr('setup_claude'))] : []),
+      ...f.local.map((x) => radio(x.baseUrl, tr('kind_local'), tr('setup_local', { url: x.baseUrl, n: x.models.length }))),
+      radio('custom', tr('setup_custom'), tr('setup_custom_help')),
+    ].join('');
+    const none = !f.claude && !f.local.length ? `<p class="help">${esc(tr('setup_none'))}</p>` : '';
+    const custom = modal.pick === 'custom' ? `<span class="inline"><input data-setup-url class="mono" value="${esc(modal.url)}" placeholder="http://127.0.0.1:8080/v1" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-act="setupCheck">${esc(tr('checkConn'))}</button></span>${modal.urlModels === false ? `<span class="note err">${esc(tr('conn_err'))}</span>` : ''}` : '';
+    const models = setupModels();
+    const model = models.length ? `<label class="field">${esc(tr('f_model'))}<select data-setup-model>${modal.pick === 'claude' ? opt('', tr('model_default'), modal.model) : ''}${models.map((x) => opt(x.id, x.id, modal.model)).join('')}</select></label>` : '';
+    const styleRadios = styles().map((x) => `<button type="button" class="radio${modal.style === x.prefix ? ' on' : ''}" role="radio" aria-checked="${modal.style === x.prefix}" data-setup-style="${esc(x.prefix)}"><span class="ring"></span><span><b>${esc(x.title)}</b>${x.desc ? `<span class="desc">${esc(x.desc)}</span>` : ''}</span></button>`).join('');
+    body = `<p class="help">${esc(tr('setup_help'))}</p>
+      <div class="field">${esc(tr('setup_ai'))}<div class="radios" role="radiogroup">${picks}</div>${none}${custom}</div>
+      ${model}
+      <div class="field">${esc(tr('f_style'))}<div class="radios" role="radiogroup">${styleRadios}</div></div>
+      <p class="help">${esc(tr('setup_after'))}</p>`;
+  }
+  const ready = f && setupModels().length && (modal.pick === 'claude' || modal.model);
+  $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('setup_title'))}" id="setupForm">
+    <div class="dlg-head"><h2>${esc(tr('setup_title'))}</h2></div>
+    <div class="dlg-body">${body}
+      ${modal.error ? `<p class="note err">${esc(modal.error)}</p>` : ''}
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancel'))}</button>
+        <button class="btn btn-primary" type="submit" ${ready && !modal.busy ? '' : 'disabled'}>${esc(tr('setup_make'))}</button></div>
+    </div></form></div>`;
+}
+
+/** The typed address: its models, or false when the server doesn't answer. */
+async function setupCheck() {
+  const r = await api('/api/connections/check', { method: 'POST', body: { connection: { kind: 'local', name: 'x', baseUrl: modal.url.trim() } } });
+  if (modal?.type !== 'setup') return;
+  modal.urlModels = r.data?.models?.length ? r.data.models : false;
+  modal.model = '';
+  renderSetup();
+}
+
+/** Saves a connection and a summary method for what was picked, and the contents reader when none is set. */
+async function submitSetup() {
+  const claude = modal.pick === 'claude';
+  const baseUrl = modal.pick === 'custom' ? modal.url.trim() : modal.pick;
+  const info = setupModels().find((x) => x.id === modal.model);
+  const style = styles().find((x) => x.prefix === modal.style);
+  const c = claude ? { id: newId(), kind: 'claude', name: tr('kind_claude'), bin: 'claude' } : { id: newId(), kind: 'local', name: tr('kind_local'), baseUrl };
+  const m = { id: newId(), name: `${style?.title || modal.style} (${c.name})`, description: '', connection: c.id, model: modal.model, effort: '', steps: stepsFor(modal.style), language: 'auto', contextTokens: info?.context || 32768, maxOutputTokens: 8192, timeoutSec: 1200 };
+  const st = sd.settings;
+  const settings = { ...st, connections: [...st.connections, c], methods: [...st.methods, m], tocReader: st.tocReader?.connection ? st.tocReader : { connection: c.id, model: modal.model } };
+  modal.busy = true;
+  modal.error = '';
+  renderSetup();
+  const r = await api('/api/settings', { method: 'PUT', body: { settings } });
+  if (!r.ok) { modal.busy = false; modal.error = tr('failed'); return renderSetup(); }
+  modal = null;
+  renderDialog();
+  methods = null;
+  if (route().view === 'settings') {
+    sd.settings = r.data.settings;
+    sd.sel.method = m.id;
+    sd.sel.connection = c.id;
+    return renderSettings('methods');
+  }
+  sd = null;
+  toast(tr('setup_done'));
+  if (book) { methods = (await api('/api/methods')).data.methods || []; ui.method = m.id; renderBook(); }
+}
+
 // ---------- add a book ----------
 function renderAdd() {
   if (!modal) { $('#modal').innerHTML = ''; return; }
@@ -490,8 +588,13 @@ const PREVIEW = {
   green: { bg: '#0b1410', panel: '#111d17', border: '#24412f', text: '#d6f2e0', muted: '#8fb39d', accent: '#2bff88', bar: '#0b1410', barText: '#2bff88', font: "'Barlow Condensed', sans-serif", sample: 'DOCKET' },
   g6: { bg: '#e2e2e0', panel: '#f1f1ef', border: '#8a8a88', text: '#1b1b1b', muted: '#4f4f4f', accent: '#1b1b1b', bar: '#1b1b1b', barText: '#f1f1ef', font: "'Fusion Pixel KO', monospace", sample: '[docket]' },
 };
-const PANES = [['workspace', 'nav_workspace'], ['methods', 'methods'], ['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['memory', 'memoryPane'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']];
-const SAVED_PANES = ['workspace', 'methods', 'connections', 'tocReader', 'memory'];
+// The menu in two groups: what everyone sets, then what only some people need. The first pane opens by default.
+const PANE_GROUPS = [
+  ['nav_basic', [['methods', 'methods'], ['lang', 'language'], ['theme', 'theme'], ['account', 'account']]],
+  ['nav_advanced', [['connections', 'connections'], ['skills', 'skillsPane'], ['tocReader', 'tocPane'], ['workspace', 'nav_workspace']]],
+];
+const PANES = PANE_GROUPS.flatMap(([, panes]) => panes);
+const SAVED_PANES = ['workspace', 'methods', 'connections', 'tocReader'];
 // Panes that read the settings but have nothing to save
 const READ_PANES = ['skills']; // panes saved with the Save button; the rest apply at once
 // Reasoning levels each kind of connection takes ('' leaves it to the CLI).
@@ -524,7 +627,7 @@ function styles() {
   const names = new Set(sd.skills.filter((k) => k.layer === 'step').map((k) => k.name));
   return sd.skills.filter((k) => k.layer === 'step' && k.name.endsWith('-part')).map((k) => k.name.slice(0, -'-part'.length))
     .filter((p) => Object.keys(STEPS).every((s) => names.has(`${p}-${s}`)))
-    .map((p) => ({ prefix: p, title: skTitle(sd.skills.find((k) => k.name === p)) || p }));
+    .map((p) => { const k = sd.skills.find((x) => x.name === p); return { prefix: p, title: skTitle(k) || p, desc: skDesc(k) }; });
 }
 
 /** Why a skill can't be used for a step, in one phrase (server/layers.js and skills.js compose). */
@@ -539,11 +642,13 @@ let sd = null;
 async function loadSettings() {
   const r = await api('/api/settings');
   const st = r.data.settings;
-  sd = { ...r.data, sel: { method: st.methods[0]?.id || null, connection: st.connections[0]?.id || null }, models: {}, checks: {}, error: '', note: '', wsName: ws?.workspace.name || '' };
+  sd = { ...r.data, sel: { method: st.methods[0]?.id || null, connection: st.connections[0]?.id || null }, models: {}, checks: {}, error: '', note: '', wsName: ws?.workspace.name || '', open: new Set() };
 }
 
 const opt = (value, label, cur) => `<option value="${esc(value)}"${value === cur ? ' selected' : ''}>${esc(label)}</option>`;
 const row = (label, control) => `<div class="form-row"><label>${esc(label)}</label>${control}</div>`;
+// A folded part of a pane, for what most people never change. It stays open or closed across redraws (sd.open).
+const fold = (key, label, inner) => `<details class="fold" data-fold="${esc(key)}"${sd.open?.has(key) ? ' open' : ''}><summary>${esc(label)}</summary><div class="fold-body">${inner}</div></details>`;
 const listRows = (items, sel, kind) => `<div class="mlist">${items.map((x) => `<button type="button" class="mrow${x.id === sel ? ' on' : ''}" data-sel-${kind}="${esc(x.id)}"><b>${esc(x.name || tr(kind === 'method' ? 'newMethod' : 'newConnection'))}</b>${x.description ? `<span>${esc(x.description)}</span>` : ''}</button>`).join('')}</div>`;
 
 async function loadModels(connId) {
@@ -563,7 +668,7 @@ async function loadModels(connId) {
 
 function methodsPane() {
   const st = sd.settings;
-  if (!st.connections.length) return `<h3>${esc(tr('methods'))}</h3><p class="help">${esc(tr('noConnections'))}</p><p><a class="btn" href="#settings/connections">${esc(tr('connections'))}</a></p>`;
+  if (!st.connections.length) return `<h3>${esc(tr('methods'))}</h3>${setupCard()}`;
   const m = st.methods.find((x) => x.id === sd.sel.method);
   let form = '';
   if (m) {
@@ -571,42 +676,50 @@ function methodsPane() {
     const kind = st.connections.find((c) => c.id === m.connection)?.kind;
     if (PICKS_MODEL.includes(kind) && models === undefined) loadModels(m.connection);
     const modelCtl = models?.length
-      ? `<select data-m="model">${(models.some((x) => x.id === m.model) || !m.model ? '' : opt(m.model, m.model, m.model))}${opt('', '', m.model)}${models.map((x) => opt(x.id, x.id, m.model)).join('')}</select>`
+      ? `<select data-m="model">${(models.some((x) => x.id === m.model) || !m.model ? '' : opt(m.model, m.model, m.model))}${opt('', kind === 'claude' ? tr('model_default') : '', m.model)}${models.map((x) => opt(x.id, x.id, m.model)).join('')}</select>`
       : `<input data-m="model" value="${esc(m.model)}" spellcheck="false">`;
+    // What most people set: the name, the AI, the model, the style and the language. The rest is folded.
+    const advanced = `${EFFORTS[kind] ? row(tr('f_effort'), `<select data-m="effort">${EFFORTS[kind].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')}</select>`) : ''}
+      ${stepRows(m)}
+      <h4>${esc(tr('limits'))}</h4><p class="help">${esc(tr('limits_help'))}</p>
+      ${row(tr('f_context'), `<input data-m="contextTokens" type="number" min="2048" value="${esc(m.contextTokens)}">`)}
+      ${row(tr('f_maxout'), `<input data-m="maxOutputTokens" type="number" min="256" value="${esc(m.maxOutputTokens)}">`)}
+      ${row(tr('f_timeout'), `<input data-m="timeoutMin" type="number" min="1" value="${esc(Math.round(m.timeoutSec / 60))}">`)}`;
     form = `<h4>${esc(m.name || tr('newMethod'))}</h4>
       ${row(tr('f_name'), `<input data-m="name" value="${esc(m.name)}" maxlength="80">`)}
       ${row(tr('f_desc'), `<input data-m="description" value="${esc(m.description)}" maxlength="200">`)}
       ${row(tr('f_connection'), `<select data-m="connection">${st.connections.map((c) => opt(c.id, c.name, m.connection)).join('')}</select>`)}
       ${PICKS_MODEL.includes(kind) ? row(tr('f_model'), modelCtl) : ''}
-      ${EFFORTS[kind] ? row(tr('f_effort'), `<select data-m="effort">${EFFORTS[kind].map((e) => opt(e, e || tr('eff_default'), m.effort)).join('')}</select>`) : ''}
-      ${stepRows(m)}
+      ${styleRow(m)}
       ${row(tr('f_language'), `<select data-m="language">${OUT_LANGS.map((l) => opt(l, l === 'auto' ? tr('lang_auto') : LANG_NAMES[l], m.language)).join('')}</select>`)}
-      <h4>${esc(tr('limits'))}</h4>
-      ${row(tr('f_context'), `<input data-m="contextTokens" type="number" min="2048" value="${esc(m.contextTokens)}">`)}
-      ${row(tr('f_maxout'), `<input data-m="maxOutputTokens" type="number" min="256" value="${esc(m.maxOutputTokens)}">`)}
-      ${row(tr('f_timeout'), `<input data-m="timeoutMin" type="number" min="1" value="${esc(Math.round(m.timeoutSec / 60))}">`)}
+      ${fold(`method-${m.id}`, tr('advanced'), advanced)}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delMethod">${esc(tr('delMethod'))}</button></span>`)}`;
   }
-  return `<h3>${esc(tr('methods'))}</h3>${st.methods.length ? listRows(st.methods, sd.sel.method, 'method') : ''}
-    <p><button class="btn" type="button" data-act="addMethod">+ ${esc(tr('addMethod'))}</button></p>${form}`;
+  return `<h3>${esc(tr('methods'))}</h3><p class="help">${esc(tr('methods_help'))}</p>${st.methods.length ? listRows(st.methods, sd.sel.method, 'method') : ''}
+    <p class="inline"><button class="btn" type="button" data-act="setup">${esc(tr('setup_open'))}</button><button class="btn" type="button" data-act="addMethod">+ ${esc(tr('addMethod'))}</button></p>${form}`;
+}
+
+/** The style of a method's notes: one choice that sets the skill of every step, with what it writes. */
+function styleRow(m) {
+  const steps = (m.steps ||= stepsFor(DEFAULT_STYLE));
+  const list = styles();
+  const style = list.find((s) => Object.keys(STEPS).every((k) => steps[k] === `${s.prefix}-${k}`));
+  return `<div class="form-row top"><label>${esc(tr('f_style'))}</label><span class="stack"><select data-mstyle>${style ? '' : opt('', tr('style_mixed'), '')}${list.map((s) => opt(s.prefix, s.title, style?.prefix || '')).join('')}</select>${style?.desc ? `<span class="help">${esc(style.desc)}</span>` : ''}</span></div>`;
 }
 
 /**
- * A method's skills: a style that sets every step at once, and the step skill of each step, offered only among
- * those that fit it. A skill written before the layers (moved from the method's one skill) is said so.
+ * A method's step skills, one per step, offered only among those that fit it (the style above sets all four).
+ * A skill written before the layers (moved from the method's one skill) is said so.
  */
 function stepRows(m) {
   const steps = (m.steps ||= stepsFor(DEFAULT_STYLE));
-  const list = styles();
-  const style = list.find((s) => Object.keys(STEPS).every((k) => steps[k] === `${s.prefix}-${k}`))?.prefix || '';
   const rows = Object.keys(STEPS).map((slot) => {
     const choices = stepChoices(slot, steps[slot]);
     const missing = choices.some((k) => k.name === steps[slot]) ? '' : opt(steps[slot], tr('step_missing', { name: steps[slot] }), steps[slot]);
     const legacy = sd.skills.find((k) => k.name === steps[slot])?.layer === 'legacy' ? `<span class="help">${esc(tr('step_legacy'))}</span>` : '';
     return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, skTitle(k), steps[slot])).join('')}</select>${legacy}</span></div>`;
   }).join('');
-  return `<h4>${esc(tr('f_steps'))}</h4><p class="help">${esc(tr('steps_help'))}</p>
-    ${row(tr('f_style'), `<select data-mstyle>${style ? '' : opt('', tr('style_mixed'), '')}${list.map((s) => opt(s.prefix, s.title, style)).join('')}</select>`)}${rows}`;
+  return `<h4>${esc(tr('f_steps'))}</h4><p class="help">${esc(tr('steps_help'))}</p>${rows}`;
 }
 
 function connectionsPane() {
@@ -620,13 +733,14 @@ function connectionsPane() {
       ${c.kind === 'local'
         ? `<div class="form-row top"><label>${esc(tr('f_server'))}</label><span class="stack"><input data-c="baseUrl" value="${esc(c.baseUrl || '')}" placeholder="http://127.0.0.1:8080/v1" spellcheck="false"><span class="help">${esc(tr('server_help'))}</span></span></div>`
         : row(tr('f_bin'), `<input data-c="bin" value="${esc(c.bin || '')}" placeholder="claude" spellcheck="false">`)}
-      <div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${c.kind === 'local'
+      ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}
+      ${fold(`conn-${c.id}`, tr('advanced'), `<div class="form-row top"><label>${esc(tr('f_runs'))}</label><span class="stack">${c.kind === 'local'
         ? `<input data-c="runsDir" value="${esc(c.runsDir || '')}" placeholder="${esc(sd.records?.local || '')}" spellcheck="false"><span class="help">${esc(tr('runs_local'))}</span>`
         : `<span class="mono path">${esc(sd.records?.claude || '')}</span><span class="help">${esc(tr('runs_claude'))}</span>`}</span></div>
-      ${row('', `<span class="inline"><button class="btn" type="button" data-act="checkConn">${esc(tr('checkConn'))}</button>${sd.checks[c.id] ? `<span class="help">${esc(sd.checks[c.id])}</span>` : ''}</span>`)}
+        ${c.kind === 'local' ? memoryRows() : ''}`)}
       ${row('', `<span><button class="btn btn-danger" type="button" data-act="delConnection">${esc(tr('delConnection'))}</button></span>`)}`;
   }
-  return `<h3>${esc(tr('connections'))}</h3>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
+  return `<h3>${esc(tr('connections'))}</h3><p class="help">${esc(tr('connections_help'))}</p>${st.connections.length ? listRows(st.connections, sd.sel.connection, 'connection') : ''}
     <p><button class="btn" type="button" data-act="addConnection">+ ${esc(tr('addConnection'))}</button></p>${form}`;
 }
 
@@ -655,7 +769,7 @@ function skillsPane() {
   }).join('');
   const k = sd.skills.find((x) => x.name === sel);
   const files = sd.skillFiles?.[sel];
-  if (k && files === undefined) loadSkill(sel);
+  if (k && files === undefined && sd.open.has('skills-own')) loadSkill(sel);
   const problem = files?.problem ? `<p class="note err">${esc(tr('sk_problem', { place: placeName(sp.where), why: tr(`sk_pb_${files.problem.code}`, { file: files.problem.file || '' }) }))}</p>` : '';
   const copy = k ? `<div class="form-row"><label>${esc(tr('sk_copy'))}</label><span class="stack"><span class="inline"><input data-sk-copy-name value="${esc(sd.copyName || '')}" placeholder="${esc(tr('sk_copy_name'))}" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-sk-copy="${esc(k.name)}">${esc(tr('sk_copy_btn'))}</button></span><span class="help">${esc(tr('sk_copy_help', { dir: sp.own || '' }))}</span></span></div>` : '';
   const list = files ? [['SKILL.md', files.system], ...(files.prompt != null ? [['prompt.md', files.prompt]] : []), ...Object.entries(files.prompts || {}).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
@@ -664,7 +778,11 @@ function skillsPane() {
     <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${shape}${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
     ${k.layer === 'legacy' ? `<p class="help">${esc(tr('sk_legacy_help'))}</p>` : ''}
     ${problem}${copy}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
-  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_help'))}</p>${where}${done}${rows}${detail}${pluginPart()}${installPart()}`;
+  // First the styles a summary method picks from; reading, copying and installing skills is folded.
+  const styleList = `<div class="mlist">${styles().map((x) => `<div class="mrow"><b>${esc(x.title)}</b>${x.desc ? `<span>${esc(x.desc)}</span>` : ''}</div>`).join('')}</div>`;
+  const own = sd.open.has('skills-own')
+    ? `<p class="help">${esc(tr('sk_help'))}</p>${where}${done}${rows}${detail}${pluginPart()}${installPart()}` : '';
+  return `<h3>${esc(tr('skillsPane'))}</h3><p class="help">${esc(tr('sk_styles_help'))}</p>${styleList}${fold('skills-own', tr('sk_own'), own)}`;
 }
 
 /** The docket-notebooks plugin for Claude Code: whether it is installed, and how to install it. Asked once per visit. */
@@ -743,9 +861,10 @@ function tocPane() {
     ${picks ? row(tr('f_model'), modelCtl) : ''}`;
 }
 
-function memoryPaneHtml() {
+/** The memory check before each call to a model server on this PC: one setting for every local LLM and workspace. */
+function memoryRows() {
   const m = sd.settings.memory;
-  return `<h3>${esc(tr('memoryPane'))} <span class="all-ws">${esc(tr('allWs'))}</span></h3><p class="help">${esc(tr('mem_allWs'))}</p>
+  return `<h4>${esc(tr('memoryPane'))} <span class="all-ws">${esc(tr('allWs'))}</span></h4><p class="help">${esc(tr('mem_help'))} ${esc(tr('mem_allWs'))}</p>
     ${row(tr('mem_use'), `<label class="inline"><input type="checkbox" data-mem="enabled" ${m.enabled ? 'checked' : ''}>${esc(tr('mem_enabled'))}</label>`)}
     ${row(tr('f_minFree'), `<input data-mem="minAvailableGB" type="number" min="0" step="0.5" value="${esc(m.minAvailableGB)}">`)}
     ${row(tr('f_maxUsed'), `<input data-mem="maxUsedPercent" type="number" min="1" max="100" value="${esc(m.maxUsedPercent)}">`)}
@@ -756,7 +875,8 @@ function memoryPaneHtml() {
 function renderSettings(pane) {
   setMid();
   $('#hdrTools').innerHTML = '';
-  if (!PANES.some(([id]) => id === pane)) pane = 'workspace';
+  if (pane === 'memory') pane = 'connections'; // the memory check moved into a local LLM connection
+  if (!PANES.some(([id]) => id === pane)) pane = PANES[0][0];
   if ((SAVED_PANES.includes(pane) || READ_PANES.includes(pane)) && !sd) { $('#main').innerHTML = ''; loadSettings().then(() => renderSettings(pane)); return; }
   const cur = window.docketTheme.current();
   const cards = [['', 'tSystem', [PREVIEW.light, PREVIEW.dark]], ['light', 'tLight', [PREVIEW.light]], ['dark', 'tDark', [PREVIEW.dark]], ['green', 'tGreen', [PREVIEW.green]], ['g6', 'tPixel', [PREVIEW.g6]]]
@@ -774,7 +894,6 @@ function renderSettings(pane) {
     : pane === 'connections' ? connectionsPane()
     : pane === 'tocReader' ? tocPane()
     : pane === 'skills' ? skillsPane()
-      : pane === 'memory' ? memoryPaneHtml()
         : pane === 'theme'
           ? `<h3>${esc(tr('theme'))}</h3><p class="help">${esc(tr('themeHelp'))}</p><div class="theme-grid" role="radiogroup" aria-label="${esc(tr('theme'))}">${cards}</div>`
           : pane === 'lang'
@@ -786,7 +905,7 @@ function renderSettings(pane) {
     ? `<div class="sfoot">${sd.error ? `<span class="note err">${esc(sd.error)}</span>` : sd.note ? `<span class="help">${esc(sd.note)}</span>` : ''}<span class="grow"></span><button class="btn btn-primary" type="button" data-act="saveSettings">${esc(tr('save'))}</button></div>` : '';
   const scroll = $('.settings-pane')?.scrollTop || 0;
   $('#main').innerHTML = `<div class="spage"><h2>${esc(tr('settings'))}</h2><div class="sbox"><div class="settings-body">
-    <nav class="settings-nav" aria-label="${esc(tr('settings'))}">${PANES.map(([id, label]) => `<a href="#settings/${id}" class="${pane === id ? 'on' : ''}">${esc(tr(label))}</a>`).join('')}</nav>
+    <nav class="settings-nav" aria-label="${esc(tr('settings'))}">${PANE_GROUPS.map(([group, panes]) => `<h5 class="nav-group">${esc(tr(group))}</h5>${panes.map(([id, label]) => `<a href="#settings/${id}" class="${pane === id ? 'on' : ''}">${esc(tr(label))}</a>`).join('')}`).join('')}</nav>
     <div class="settings-pane">${body}</div></div>${foot}</div></div>`;
   $('.settings-pane').scrollTop = scroll;
 }
@@ -922,6 +1041,11 @@ document.addEventListener('click', async (e) => {
   if (d.selConnection) { sd.sel.connection = d.selConnection; return renderSettings('connections'); }
   if (sd && ['addMethod', 'delMethod', 'addConnection', 'delConnection', 'checkConn', 'saveSettings'].includes(d.act)) return settingsAction(d.act);
   if (d.method) { ui.method = d.method; ui.startError = ''; return renderBook(); }
+  if (modal?.type === 'setup') {
+    if (d.setupPick) { modal.pick = d.setupPick; modal.model = ''; return renderSetup(); }
+    if (d.setupStyle) { modal.style = d.setupStyle; return renderSetup(); }
+    if (d.act === 'setupCheck') return setupCheck();
+  }
   switch (d.act) {
     case 'start': return startBook();
     case 'pause': return bookAction('pause');
@@ -930,6 +1054,7 @@ document.addEventListener('click', async (e) => {
     case 'retryFailed': return retryFailed();
     case 'fixLanguage': return fixLanguage();
     case 'add': modal = { type: 'add' }; return renderAdd();
+    case 'setup': return openSetup();
     case 'close': modal = null; return renderDialog();
     case 'attempts': return openAttempts();
     case 'resumOld': modal = { type: 'resumOld' }; return renderDialog();
@@ -942,23 +1067,34 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (modal?.type === 'setup' && e.target.dataset.setupUrl !== undefined) { modal.url = e.target.value; modal.urlModels = null; return; }
   if (sd && e.target.dataset.wsName !== undefined) { sd.wsName = e.target.value; sd.note = ''; return; }
   if (sd && e.target.dataset.skCopyName !== undefined) { sd.copyName = e.target.value; return; }
   if (sd && e.target.matches('input:not([type=checkbox])')) settingsInput(e.target, false);
 });
 document.addEventListener('change', (e) => {
+  if (modal?.type === 'setup' && e.target.dataset.setupModel !== undefined) { modal.model = e.target.value; return renderSetup(); }
   if (sd && e.target.dataset.skillsPlace !== undefined) return skillsCall('/api/skills/place', 'PUT', { place: e.target.value });
   if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true);
 });
 
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }
+  if (e.target.id === 'setupForm') { e.preventDefault(); if (!modal?.busy) submitSetup(); }
   if (e.target.id === 'wsForm') { e.preventDefault(); if (!modal?.busy) submitWs(); }
   if (e.target.id === 'remakeForm') { e.preventDefault(); if (!modal?.busy) submitRemake(); }
   if (e.target.id === 'cancelForm') { e.preventDefault(); if (!modal?.busy) submitCancel(); }
   if (e.target.id === 'resumOldForm') { e.preventDefault(); if (!modal?.busy) submitResumOld(); }
   if (e.target.id === 'resumForm') { e.preventDefault(); if (!modal?.busy) submitResum(); }
 });
+
+// A folded part of the settings remembers whether it is open; the skills fold reads its files once opened.
+document.addEventListener('toggle', (e) => {
+  const key = e.target.dataset?.fold;
+  if (!sd || !key || e.target.open === sd.open.has(key)) return;
+  if (e.target.open) sd.open.add(key); else sd.open.delete(key);
+  if (key === 'skills-own' && e.target.open) renderSettings('skills');
+}, true);
 
 // Going to another page closes the add dialog, unless a file is being read (it then opens that book).
 window.addEventListener('hashchange', () => {

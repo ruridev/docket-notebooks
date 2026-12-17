@@ -1,7 +1,8 @@
 // Settings as the page sends them, the memory check, and the settings API with a stand-in model server.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSettings, DEFAULTS, Settings, migrateConnection, stepProblemFor } from '../server/settings.js';
+import { checkSettings, DEFAULTS, Settings, migrateConnection, settingsRoutes, stepProblemFor } from '../server/settings.js';
+import { makeProvider } from '../server/providers/index.js';
 import { Skills } from '../server/skills.js';
 import { memoryWait } from '../server/memory.js';
 import fs from 'node:fs';
@@ -91,6 +92,21 @@ test('saved summary methods are offered for starting, and a connection can be ch
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: 'http://127.0.0.1:9/v1' } } })).data.error, 'server_unreachable');
   assert.equal((await s.call('/api/connections/check', { method: 'POST', body: { connection: { ...conn, baseUrl: '' } } })).data.error, 'no_server');
   assert.equal((await s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [{ ...conn, kind: 'opencode' }] } } })).status, 400);
+});
+
+test('first-run setup lists the usual local model servers that answer, with their models, and saves nothing', async () => {
+  const dir = tmpDir();
+  const settings = new Settings(path.join(dir, 'settings.json'));
+  const route = settingsRoutes(settings, {
+    skills: null, memoryNow: async () => ({}), makeConnection: (connection) => makeProvider({ connection, model: '' }),
+    setupServers: [models.url, 'http://127.0.0.1:9/v1'],
+  });
+  const r = await route({ method: 'POST' }, '/api/setup/detect', async () => ({}));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.local, [{ baseUrl: models.url, models: [{ id: 'local-model' }] }]);
+  // Claude Code is offered with its models when its command is on this PC, and left out when it is not.
+  assert.ok(r.body.claude === null || r.body.claude.models.length > 0);
+  assert.equal(fs.existsSync(path.join(dir, 'settings.json')), false);
 });
 
 test('where skills are read from is the app or Claude Code; OpenCode or Hermes saved earlier is read as the app', () => {

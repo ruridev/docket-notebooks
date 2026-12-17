@@ -39,10 +39,16 @@ A workspace is a separate world on one PC, for example work and personal: its ow
 
 ## Settings
 
-- **This workspace**: its name. Every other setting belongs to the current workspace, except those marked **All workspaces**.
-- **Summary methods**: connection, model, reasoning level, the step skill of each step (or one style for all), output language, and limits on context, answer length and time per call.
-- **Connections**: a local LLM with its model server address, or Claude Code with its command, and where run records go ([setup](setup.md#run-records)).
-- **Skills**: the skills and their files, **Copy to customise**, where your own skills are read from, whether the Claude Code plugin is installed, and installing the app's skills into the Agent Skills folder ([skills](skills.md)).
-- **Contents reading**: the connection and model that read contents pages, or none.
-- **Memory** (all workspaces): the free memory needed before each call to a model on this PC.
+The menu has two groups. Every setting belongs to the current workspace, except those marked **All workspaces**.
+
+Basics:
+
+- **Summary methods**: the connection, the model, the style of the notes and the output language. **Connect an AI** makes a connection and a method in one go. Under **Advanced settings**: the reasoning level, the step skill of each step, and limits on context, answer length and time per call.
 - **Language**, **Theme**, **Account**.
+
+Advanced:
+
+- **Connections**: a local LLM with its model server address, or Claude Code with its command. Under **Advanced settings**: where run records go ([setup](setup.md#run-records)) and, for a local LLM, the memory check (all workspaces): the free memory needed before each call to a model on this PC.
+- **Skills**: the styles the notes can be written in. Under **Change the skills yourself**: the skills and their files, **Copy to customise**, where your own skills are read from, whether the Claude Code plugin is installed, and installing the app's skills into the Agent Skills folder ([skills](skills.md)).
+- **Contents reading**: the connection and model that read contents pages, or none.
+- **This workspace**: its name.

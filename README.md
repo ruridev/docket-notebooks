@@ -4,6 +4,8 @@
 
 <p align="center">Summarize the books on your PC chapter by chapter, and read the notes.</p>
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/github/license/ruridev/docket-notebooks" alt="License: MIT"></a></p>
+
 docket-notebooks is a local web app for studying. Add a book file from your PC (a PDF with a text layer, a text file or Markdown). It builds the contents and summarizes the book part by part with the model you choose: a local LLM on any OpenAI-compatible server, or Claude Code.
 
 - **Contents first**: check the contents before summarizing, and make them again when they look wrong.
@@ -22,7 +24,7 @@ npm install
 npm start
 ```
 
-Open the link the server prints and create your account. Then set up a connection and a summary method: [docs/setup.md](docs/setup.md).
+Open the link the server prints and create your account. Add a book, then press **Connect an AI** on its page. Details: [docs/setup.md](docs/setup.md).
 
 ## Before you use it
 
@@ -35,11 +37,11 @@ Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Documentation
 
-- [Setup](docs/setup.md)
-- [Usage](docs/usage.md)
-- [Skills](docs/skills.md)
-- [Security](docs/SECURITY.md)
-- [Development](docs/development.md)
+- [Setup](docs/setup.md): requirements, first run, options, run records, troubleshooting
+- [Usage](docs/usage.md): adding a book, contents, summarizing, reading, workspaces, settings
+- [Skills](docs/skills.md): the Claude Code plugin, changing a skill, how a skill is written
+- [Security](docs/SECURITY.md): what docket-notebooks reads and sends, and how to report a vulnerability
+- [Development](docs/development.md): tests and where to start reading
 
 ## License
 

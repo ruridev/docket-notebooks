@@ -28,7 +28,7 @@ These come with the app, in `skills/`, named `docket-notebooks-<folder>` in the 
 | `term-notes` | module | `study-notes` with `explain-terms`, for a field new to you |
 | `<style>-part`, `-piece`, `-join`, `-book` | step | The four steps for each of `study-notes`, `term-notes`, `overview` and `key-points` |
 
-In a summary method, **All steps at once** picks a style's four step skills.
+In a summary method, **Style** picks a style's four step skills. **Advanced settings** shows the step skill of each step.
 
 ## The Claude Code plugin
 
@@ -39,17 +39,17 @@ In a summary method, **All steps at once** picks a style's four step skills.
 /plugin install docket-notebooks@docket-notebooks
 ```
 
-Its skills are then `/docket-notebooks:<name>`, and Claude Code summary methods call them from it. **Settings › Skills** says whether it is installed. When the plugin is older than the app, the app uses its own copy instead.
+Its skills are then `/docket-notebooks:<name>`, and Claude Code summary methods call them from it. **Change the skills yourself** in **Settings › Skills** says whether it is installed. When the plugin is older than the app, the app uses its own copy instead.
 
 ## Changing a skill
 
-Don't edit the app's skills or the plugin's files; updates replace them. Open the skill in **Settings › Skills** and press **Copy to customise**. It copies the skill under a new name into your own skills folder (below), where you edit it. To use your own function or module skill, copy a step skill too and name yours in its `docket-notebooks-uses`.
+Don't edit the app's skills or the plugin's files; updates replace them. Open **Change the skills yourself** in **Settings › Skills**, open the skill and press **Copy to customise**. It copies the skill under a new name into your own skills folder (below), where you edit it. To use your own function or module skill, copy a step skill too and name yours in its `docket-notebooks-uses`.
 
 Saving a summary method says when a step skill doesn't fit its step. A book whose step skill stops fitting, for example because a skill it uses is gone, waits with the reason on its page and goes on once it is fixed.
 
 ## Where skills are read from
 
-Skills are [Agent Skills](https://agentskills.io) folders. In **Settings › Skills**, pick where your own skills are read from and where **Copy to customise** puts a copy:
+Skills are [Agent Skills](https://agentskills.io) folders. Under **Change the skills yourself** in **Settings › Skills**, pick where your own skills are read from and where **Copy to customise** puts a copy:
 
 - **The app**: the workspace's `skills/` (`data/workspaces/<id>/skills/`).
 - **Claude Code**: `~/.claude/skills/<name>/` (under `CLAUDE_CONFIG_DIR` when it is set).
@@ -61,7 +61,7 @@ A skill is read from the picked place first, then from the workspace's `skills/`
 
 ## Installing the app's skills in the Agent Skills folder
 
-Press **Install** under **Install in the Agent Skills folder** in **Settings › Skills**. The app's skills are copied into `~/.agents/skills/` as `docket-notebooks-<name>`, the names they call each other by there, so agents that read that folder can use them. Nothing is written there until you press it.
+Press **Install** under **Install in the Agent Skills folder**, in **Change the skills yourself** in **Settings › Skills**. The app's skills are copied into `~/.agents/skills/` as `docket-notebooks-<name>`, the names they call each other by there, so agents that read that folder can use them. Nothing is written there until you press it.
 
 When the app has a newer version of a skill and the installed copy is unchanged, the button installs the new one. A copy you changed is never written over; **Install under a new name** puts the app's version next to it as `docket-notebooks-<name>-2`.
 
