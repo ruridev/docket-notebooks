@@ -1,7 +1,7 @@
 // Settings as the page sends them, the memory check, and the settings API with a stand-in model server.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSettings, DEFAULTS, Settings, settingsRoutes, stepProblemFor } from '../server/settings.js';
+import { checkSettings, DEFAULTS, Settings, settingsRoutes } from '../server/settings.js';
 import { makeProvider } from '../server/providers/index.js';
 import { Skills } from '../server/skills.js';
 import { memoryWait } from '../server/memory.js';
@@ -94,7 +94,7 @@ test('where skills are read from is the app or Claude Code, and anything else is
 
 test('a skill can be read from the settings page, and only a skill by its name', async () => {
   const { skill } = (await s.call('/api/skills/docket-notebooks-study-notes-part')).data;
-  assert.deepEqual([skill.dir, skill.problem, skill.layer, skill.input, skill.output, skill.uses, skill.prompts], [null, null, 'step', 'part-text', 'notes', ['study-notes'], null]);
+  assert.deepEqual([skill.dir, skill.problem, skill.layer, skill.input, skill.output, skill.uses], [null, null, 'step', 'part-text', 'notes', ['study-notes']]);
   assert.ok(skill.register.ko);
   assert.match(skill.prompt, /{{text}}/);
   const fn = (await s.call('/api/skills/docket-notebooks-study-notes')).data.skill;
@@ -103,26 +103,17 @@ test('a skill can be read from the settings page, and only a skill by its name',
   assert.equal((await s.call('/api/skills/..%2Fsettings')).status, 404);
 });
 
-test('a method takes for each step only a step skill that fits it, and keeps a skill from before the layers only where it had one', async () => {
+test('a method takes for each step only a step skill that fits it', async () => {
   const put = (steps) => s.call('/api/settings', { method: 'PUT', body: { settings: { connections: [conn], methods: [{ ...method, steps }] } } });
   assert.deepEqual((await put({ ...STEPS, part: 'docket-notebooks-study-notes' })).data, { error: 'method_skill', at: 0, step: 'part', problem: { code: 'not_step', layer: 'function' } });
   assert.deepEqual((await put({ ...STEPS, join: STEPS.part })).data.problem, { code: 'bad_input', input: 'part-text', want: 'part-inputs' });
   assert.equal((await put({ ...STEPS, book: 'docket-notebooks-overview-book' })).status, 200);
-  // A skill written the old way, in data/skills: kept in a method saved with it, refused as a new pick.
+  // A skill that says no layer, in data/skills, is not a summary skill.
   const old = path.join(s.dataDir, 'workspaces', 'default', 'skills', 'my-notes');
   fs.mkdirSync(old, { recursive: true });
   fs.writeFileSync(path.join(old, 'SKILL.md'), '---\nname: my-notes\ndescription: Mine.\nmetadata:\n  output: notes\n---\nBe brief.');
-  for (const l of ['section', 'chunk', 'combine', 'book']) fs.writeFileSync(path.join(old, `${l}.md`), `Do ${l}.`);
-  assert.deepEqual((await put({ ...STEPS, part: 'my-notes' })).data.problem, { code: 'legacy' });
-  assert.equal((await s.call('/api/settings')).data.skills.find((k) => k.name === 'my-notes').layer, 'legacy');
-  // A method saved before the layers with that skill, as the settings file has it: read with it in every step.
-  const skills = new Skills({ appDir: path.join(ROOT, 'skills'), dataDir: path.join(s.dataDir, 'workspaces', 'default', 'skills') });
-  const file = path.join(tmpDir('settings'), 'settings.json');
-  fs.writeFileSync(file, JSON.stringify({ connections: [conn], methods: [{ ...method, steps: undefined, skill: 'my-notes' }] }));
-  const saved = new Settings(file);
-  const stepProblem = stepProblemFor(skills, () => saved.get().methods);
-  assert.equal(checkSettings(saved.get(), { stepProblem }).settings.methods[0].steps.join, 'my-notes');
-  assert.equal(checkSettings({ ...saved.get(), methods: [{ ...saved.get().methods[0], id: 'other' }] }, { stepProblem }).error, 'method_skill');
+  assert.equal((await put({ ...STEPS, part: 'my-notes' })).data.error, 'method_skill');
+  assert.equal((await s.call('/api/settings')).data.skills.find((k) => k.name === 'my-notes'), undefined);
 });
 
 test('a Claude Code connection is kept with its command', () => {

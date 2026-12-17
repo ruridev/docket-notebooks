@@ -16,7 +16,6 @@
 // Function and module skills take material: whatever the step that uses them was given.
 // Reading the book, making its contents and splitting it into units are the app's own steps, not skills.
 import { OUTPUTS } from './outputs.js';
-import { renamedSkill } from './legacy.js';
 
 export const LAYERS = ['function', 'module', 'step'];
 
@@ -31,37 +30,19 @@ export const INPUTS = ['material', ...SLOT_NAMES.map((s) => SLOTS[s].input)];
 /** The step a kind of unit is written in. */
 export const slotOf = (level) => SLOT_NAMES.find((s) => SLOTS[s].level === level);
 
-/** The app's skills, by the name the app knows them by, whose steps the methods of before the layers move to. */
-const APP_STYLES = ['key-points', 'overview', 'study-notes', 'term-notes'].map((s) => `docket-notebooks-${s}`);
+/** The step skills of one of the app's styles (study-notes, ...), by the names the app knows them by. */
+export const appSteps = (style) => Object.fromEntries(SLOT_NAMES.map((k) => [k, `docket-notebooks-${style}-${k}`]));
 
-/**
- * A summary method's step skills: { part, piece, join, book }. A method from before the layers names one skill:
- * one of the app's becomes its four step skills; any other (the user's own, written the old way, with a
- * prompt file for each kind of unit) stays the skill of every step.
- */
-export function stepsOf(method) {
-  const s = method?.steps;
-  if (s && typeof s === 'object' && SLOT_NAMES.every((k) => typeof s[k] === 'string')) return { ...s };
-  const name = renamedSkill(String(method?.skill || ''));
-  return Object.fromEntries(SLOT_NAMES.map((k) => [k, APP_STYLES.includes(name) ? `${name}-${k}` : name]));
-}
-
-/** A method of before the layers with its step skills instead of its one skill. */
-export function migrateMethod(m) {
-  if (!m || typeof m !== 'object' || (m.steps && !m.skill)) return m;
-  const { skill, ...rest } = m;
-  return { ...rest, steps: stepsOf(m) };
-}
+/** A summary method's step skills: { part, piece, join, book }. */
+export const stepsOf = (method) => ({ ...method?.steps });
 
 /**
  * Why a skill can't be the step skill of a slot, or null. skill: from skills.js, with its layer, input, output.
- * A skill written before the layers (layer 'legacy') fits any step.
  */
 export function slotProblem(slot, skill) {
   const want = SLOTS[slot];
   if (!want) return { code: 'slot' };
   if (!skill) return { code: 'not_found' };
-  if (skill.layer === 'legacy') return null;
   if (skill.layer !== 'step') return { code: 'not_step', layer: skill.layer };
   if (skill.input !== want.input) return { code: 'bad_input', input: skill.input, want: want.input };
   if (!want.outputs.includes(skill.output)) return { code: 'bad_output', output: skill.output, want: want.outputs.join(' | ') };

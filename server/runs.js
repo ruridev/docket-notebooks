@@ -4,7 +4,6 @@ import { buildPlan, inputBudget } from './plan.js';
 import { estimateTokens } from './tokens.js';
 import { detectLanguage } from './methods.js';
 import { registerHashOf } from './processor.js';
-import { hashesFromVersions } from './legacy.js';
 import { SLOTS, SLOT_NAMES, stepsOf } from './layers.js';
 import { usesText } from './prompt.js';
 import { bookTextOf, findStray } from './language.js';
@@ -44,18 +43,15 @@ export class Runs {
 
   /**
    * The hashes of the skill a done unit was written with, read from its result when the unit doesn't
-   * keep them yet. Notes from numbered skill versions get theirs from server/legacy.js.
+   * keep them yet.
    */
   hashesOf(book, unit) {
     if (unit.skillHash === undefined || unit.levelHash === undefined || unit.registerHash === undefined || unit.stepHash === undefined) {
       const r = this.work.result(book.id, unit.id);
-      const legacy = r && r.skillHash === undefined ? hashesFromVersions(book.method?.skill, unit.kind, r.skillVersion, r.levelVersion) : {};
-      unit.skillHash = r?.skillHash ?? legacy.skillHash ?? null;
-      unit.levelHash = r?.levelHash ?? legacy.levelHash ?? null;
+      unit.skillHash = r?.skillHash ?? null;
+      unit.levelHash = r?.levelHash ?? null;
       unit.registerHash = r?.registerHash ?? null;
       unit.stepHash = r?.stepHash ?? null;
-      delete unit.skillVersion;
-      delete unit.levelVersion;
     }
     return unit;
   }
@@ -75,7 +71,7 @@ export class Runs {
 
   /**
    * Written with other instructions than its step skill has now: what the skills it uses say, the step's
-   * prompt.md (the level file, for a skill from before the layers), the step's own SKILL.md, or the register
+   * prompt.md, the step's own SKILL.md, or the register
    * text. Notes written before the step's SKILL.md or the register text was kept count by the rest only.
    */
   isOld(book, unit, current = this.currentOf(book)) {

@@ -661,7 +661,7 @@ const STEPS = {
   join: { input: 'part-inputs', outputs: ['notes', 'outline', 'markdown'] },
   book: { input: 'book-inputs', outputs: ['notes', 'outline', 'markdown'] },
 };
-const LAYER_ORDER = ['step', 'module', 'function', 'legacy'];
+const LAYER_ORDER = ['step', 'module', 'function'];
 const DEFAULT_STYLE = 'docket-notebooks-study-notes';
 const stepsFor = (style) => Object.fromEntries(Object.keys(STEPS).map((s) => [s, `${style}-${s}`]));
 
@@ -669,10 +669,10 @@ const stepsFor = (style) => Object.fromEntries(Object.keys(STEPS).map((s) => [s,
 const skTitle = (k) => k?.titles?.[lang] || k?.title || '';
 const skDesc = (k) => k?.descriptions?.[lang] || k?.description || '';
 
-/** The step skills that fit a step; a skill of before the layers only when the method has it there already. */
-function stepChoices(slot, current) {
+/** The step skills that fit a step. */
+function stepChoices(slot) {
   const want = STEPS[slot];
-  return sd.skills.filter((k) => (k.layer === 'step' && k.input === want.input && want.outputs.includes(k.output)) || (k.layer === 'legacy' && k.name === current));
+  return sd.skills.filter((k) => k.layer === 'step' && k.input === want.input && want.outputs.includes(k.output));
 }
 
 /** Styles that have a step skill for every step (<style>-part, -piece, -join, -book): picking one fills all four. */
@@ -762,15 +762,13 @@ function styleRow(m) {
 
 /**
  * A method's step skills, one per step, offered only among those that fit it (the style above sets all four).
- * A skill written before the layers (moved from the method's one skill) is said so.
  */
 function stepRows(m) {
   const steps = (m.steps ||= stepsFor(DEFAULT_STYLE));
   const rows = Object.keys(STEPS).map((slot) => {
-    const choices = stepChoices(slot, steps[slot]);
+    const choices = stepChoices(slot);
     const missing = choices.some((k) => k.name === steps[slot]) ? '' : opt(steps[slot], tr('step_missing', { name: steps[slot] }), steps[slot]);
-    const legacy = sd.skills.find((k) => k.name === steps[slot])?.layer === 'legacy' ? `<span class="help">${esc(tr('step_legacy'))}</span>` : '';
-    return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, skTitle(k), steps[slot])).join('')}</select>${legacy}</span></div>`;
+    return `<div class="form-row top"><label>${esc(tr(`step_${slot}`))}</label><span class="stack"><select data-ms="${slot}">${missing}${choices.map((k) => opt(k.name, skTitle(k), steps[slot])).join('')}</select></span></div>`;
   }).join('');
   return `<h4>${esc(tr('f_steps'))}</h4><p class="help">${esc(tr('steps_help'))}</p>${rows}`;
 }
@@ -813,7 +811,7 @@ function skillsPane() {
   const done = sd.skillNote ? `<p class="help">${esc(sd.skillNote)}</p>` : '';
   const where = `<div class="form-row"><label>${esc(tr('sk_where'))}</label><select data-skills-place>${options}</select></div>`;
   const sel = sd.sel.skill || sd.skills[0]?.name;
-  // Grouped by layer: steps first (what a method picks), then modules and function skills, then skills of before the layers.
+  // Grouped by layer: steps first (what a method picks), then modules and function skills.
   const rows = LAYER_ORDER.map((layer) => {
     const of = sd.skills.filter((k) => k.layer === layer);
     // A skill read from somewhere other than the app says where
@@ -825,11 +823,10 @@ function skillsPane() {
   if (k && files === undefined && sd.open.has('skills-own')) loadSkill(sel);
   const problem = files?.problem ? `<p class="note err">${esc(tr('sk_problem', { place: placeName(sp.where), why: tr(`sk_pb_${files.problem.code}`, { file: files.problem.file || '' }) }))}</p>` : '';
   const copy = k ? `<div class="form-row"><label>${esc(tr('sk_copy'))}</label><span class="stack"><span class="inline"><input data-sk-copy-name value="${esc(sd.copyName || '')}" placeholder="${esc(tr('sk_copy_name'))}" spellcheck="false" autocomplete="off"><button class="btn" type="button" data-sk-copy="${esc(k.name)}">${esc(tr('sk_copy_btn'))}</button></span><span class="help">${esc(tr('sk_copy_help', { dir: sp.own || '' }))}</span></span></div>` : '';
-  const list = files ? [['SKILL.md', files.system], ...(files.prompt != null ? [['prompt.md', files.prompt]] : []), ...Object.entries(files.prompts || {}).map(([l, t]) => [`${l}.md`, t]), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
-  const shape = k && k.layer !== 'legacy' ? `<dt>${esc(tr('sk_layer'))}</dt><dd>${esc(tr(`layer1_${k.layer}`))}</dd><dt>${esc(tr('sk_io'))}</dt><dd class="mono">${esc(`${k.input} → ${k.output}`)}</dd>${k.uses.length ? `<dt>${esc(tr('sk_uses'))}</dt><dd class="mono">${esc(k.uses.join(', '))}</dd>` : ''}` : '';
+  const list = files ? [['SKILL.md', files.system], ...(files.prompt != null ? [['prompt.md', files.prompt]] : []), ...(files.register ? [['register.json', JSON.stringify(files.register, null, 2)]] : [])] : [];
+  const shape = k ? `<dt>${esc(tr('sk_layer'))}</dt><dd>${esc(tr(`layer1_${k.layer}`))}</dd><dt>${esc(tr('sk_io'))}</dt><dd class="mono">${esc(`${k.input} → ${k.output}`)}</dd>${k.uses.length ? `<dt>${esc(tr('sk_uses'))}</dt><dd class="mono">${esc(k.uses.join(', '))}</dd>` : ''}` : '';
   const detail = k ? `<h4>${esc(skTitle(k))}</h4>
     <dl class="about"><dt>${esc(tr('sk_name'))}</dt><dd class="mono">${esc(k.name)}</dd>${shape}${files?.dir ? `<dt>${esc(tr('sk_dir'))}</dt><dd class="mono">${esc(files.dir)}</dd>` : ''}</dl>
-    ${k.layer === 'legacy' ? `<p class="help">${esc(tr('sk_legacy_help'))}</p>` : ''}
     ${problem}${copy}${list.map(([f, t]) => `<details class="sk-file"><summary class="mono">${esc(f)}</summary><pre>${esc(t)}</pre></details>`).join('')}` : '';
   // First the styles a summary method picks from; reading, copying and installing skills is folded.
   const styleList = `<div class="mlist">${styles().map((x) => `<div class="mrow"><b>${esc(x.title)}</b>${x.desc ? `<span>${esc(x.desc)}</span>` : ''}</div>`).join('')}</div>`;

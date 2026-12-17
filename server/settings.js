@@ -5,8 +5,7 @@
 //                found on PATH when left out).
 //   methods      summary methods: { id, name, description, connection, model, effort, steps, language,
 //                contextTokens, maxOutputTokens, timeoutSec }; steps: the step skill of each step of the flow,
-//                { part, piece, join, book } (layers.js). A method saved before the layers named one skill
-//                (skill); it is read as its step skills (layers.js stepsOf) and saved with them next time.
+//                { part, piece, join, book } (layers.js).
 //   memory       { enabled, minAvailableGB, maxUsedPercent, checkIntervalSec }
 //   tocReader    the model that reads a PDF's contents page when it has no bookmarks: { connection, model },
 //                connection '' for none (headings only)
@@ -23,7 +22,7 @@ import { claudePlugin, forgetPlugin, sameSkill } from './plugin.js';
 import { CLAUDE_WORK_DIR, recordFolderOf } from './providers/claude.js';
 import { isServerUrl, localRunsDir } from './providers/local.js';
 import { agentHomes, ROOT } from './paths.js';
-import { SLOT_NAMES, migrateMethod } from './layers.js';
+import { SLOT_NAMES } from './layers.js';
 
 export const DEFAULTS = {
   connections: [],
@@ -43,7 +42,7 @@ const int = (v, min, max, dflt) => { const n = Number(v); return Number.isIntege
 const num = (v, min, max, dflt) => { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : dflt; };
 
 /**
- * Checks what the page sent: { settings } or { error, at, step?, problem? }. stepProblem(step, name, methodId):
+ * Checks what the page sent: { settings } or { error, at, step?, problem? }. stepProblem(step, name):
  * why a skill can't be a method's skill for a step, or null (the server's checks the layer, input and output).
  */
 export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' }) } = {}) {
@@ -76,7 +75,7 @@ export function checkSettings(input, { stepProblem = () => ({ code: 'not_found' 
     const steps = {};
     for (const step of SLOT_NAMES) {
       const name = typeof m?.steps?.[step] === 'string' ? m.steps[step] : '';
-      const problem = stepProblem(step, name, m?.id);
+      const problem = stepProblem(step, name);
       if (problem) return { error: 'method_skill', at: i, step, problem };
       steps[step] = name;
     }
@@ -130,10 +129,6 @@ export class Settings {
     const saved = readJson(file, null);
     this.value = saved ? { ...structuredClone(DEFAULTS), ...saved, memory: { ...DEFAULTS.memory, ...saved.memory } } : structuredClone(DEFAULTS);
     if (app) delete this.value.memory;
-    // Register texts were once changed on the settings page; they are now edited in each skill's register.json.
-    delete this.value.registers;
-    // Methods saved before the layers name one skill: read as step skills, saved with them next time.
-    this.value.methods = this.value.methods.map(migrateMethod);
   }
 
   get() { return this.app ? { ...this.value, memory: this.app.value.memory } : this.value; }
@@ -160,15 +155,14 @@ export function shownPath(p, home = os.homedir()) {
 
 /**
  * checkSettings' stepProblem: why a skill can't be a method's skill for a step. It is not there, does not fit
- * (layers.js), or uses a skill that is missing or of the wrong layer. A skill from before the layers stays only
- * where the saved method (saved(): the methods as saved) had it; a new pick needs a step skill.
+ * (layers.js), or uses a skill that is missing or of the wrong layer.
  */
-export function stepProblemFor(skills, saved) {
-  return (step, name, methodId) => {
+export function stepProblemFor(skills) {
+  return (step, name) => {
     const r = skills.compose(name, step);
-    if (r.problem) { const { skill, ...problem } = r.problem; return problem; }
-    const was = saved().find((m) => m.id === methodId);
-    return r.recipe.layer === 'legacy' && was?.steps?.[step] !== name ? { code: 'legacy' } : null;
+    if (!r.problem) return null;
+    const { skill, ...problem } = r.problem;
+    return problem;
   };
 }
 
@@ -232,7 +226,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection, ru
   // Each skill with its layer, input, output and the skills it uses, so the page offers each step only the step
   // skills that fit it.
   const skillList = () => skills.list().map(({ name, title, titles, description, descriptions, layer, input, output, uses, from }) => ({ name, title, titles, description, descriptions, layer, input, output, uses, from }));
-  const stepProblem = stepProblemFor(skills, () => settings.get().methods);
+  const stepProblem = stepProblemFor(skills);
   return async (req, pathname, body) => {
     if (pathname === '/api/settings' && req.method === 'GET') {
       return { status: 200, body: {
@@ -288,7 +282,7 @@ export function settingsRoutes(settings, { skills, memoryNow, makeConnection, ru
       if (!skill) return { status: 404, body: { error: 'not_found' } };
       return { status: 200, body: { skill: {
         name: skill.name, title: skill.title, titles: skill.titles, layer: skill.layer, input: skill.input, output: skill.output, uses: skill.uses,
-        system: skill.system, prompt: skill.prompt ?? null, prompts: skill.prompts ?? null, register: skill.register,
+        system: skill.system, prompt: skill.prompt ?? null, register: skill.register,
         // The folder only when it is outside the app; why the environment's copy was passed over, when it was.
         dir: skill.from === 'app' ? null : shownPath(skill.dir), problem: skill.problem || null,
       } } };

@@ -50,18 +50,6 @@ export class Processor {
     this.running = false;
     this.wakeUp = null;
     work.recover(books.list().map((b) => b.id));
-    this.requeueMissingSkill();
-  }
-
-  /** Units an earlier version failed for good because the skill was missing go back to waiting, tries reset. */
-  requeueMissingSkill() {
-    for (const { id } of this.books.list()) {
-      const plan = this.work.plan(id);
-      const units = plan?.units.filter((u) => u.status === 'failed' && u.fail === 'no_skill') || [];
-      if (!units.length) continue;
-      for (const u of units) { u.status = 'pending'; u.tries = 0; delete u.fail; delete u.retryAt; }
-      this.work.savePlan(id);
-    }
   }
 
   start() {

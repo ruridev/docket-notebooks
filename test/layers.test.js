@@ -11,8 +11,7 @@ import { Work } from '../server/work.js';
 import { Skills } from '../server/skills.js';
 import { Processor } from '../server/processor.js';
 import { Runs } from '../server/runs.js';
-import { Settings } from '../server/settings.js';
-import { SLOT_NAMES, stepsOf, migrateMethod } from '../server/layers.js';
+import { SLOT_NAMES, appSteps } from '../server/layers.js';
 import { buildCall } from '../server/prompt.js';
 import { createFake } from '../server/providers/fake.js';
 import { ROOT } from './helpers.js';
@@ -22,7 +21,7 @@ const APP = path.join(ROOT, 'skills');
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${name}-`));
 const quiet = { error() {}, warn() {}, log() {} };
 const STUDY = 'docket-notebooks-study-notes';
-const studySteps = stepsOf({ skill: STUDY });
+const studySteps = appSteps('study-notes');
 
 /** Writes a skill folder: SKILL.md from its parts, and any other files. */
 function writeSkill(dir, name, { layer, input = 'material', output = 'notes', uses = '', body = 'Do it.', files = {} }) {
@@ -136,30 +135,5 @@ test('a step skill that stops fitting while a book is summarized makes the book 
   for (let i = 0; i < 10 && (await processor.step()).worked; i++);
   assert.deepEqual(seen, ['my-part', 'my-part', `${STUDY}-book`]);
   assert.ok(work.plan(book.id).units.every((u) => u.status === 'done'));
-});
-
-test('a method saved with one skill gets a step skill for each step; the user’s own skill of before stays in every step', () => {
-  assert.deepEqual(stepsOf({ skill: 'docket-notebooks-overview' }), { part: 'docket-notebooks-overview-part', piece: 'docket-notebooks-overview-piece', join: 'docket-notebooks-overview-join', book: 'docket-notebooks-overview-book' });
-  // The short names skills had before they were Agent Skills folders.
-  assert.deepEqual(stepsOf({ skill: 'key-points' }).piece, 'docket-notebooks-key-points-piece');
-  assert.deepEqual(stepsOf({ skill: 'my-notes' }), { part: 'my-notes', piece: 'my-notes', join: 'my-notes', book: 'my-notes' });
-  assert.deepEqual(stepsOf({ steps: studySteps, skill: 'my-notes' }), studySteps);
-  const m = migrateMethod({ id: 'm', name: 'M', skill: 'my-notes' });
-  assert.deepEqual([m.skill, m.steps.join], [undefined, 'my-notes']);
-  const file = path.join(tmp('data'), 'settings.json');
-  fs.writeFileSync(file, JSON.stringify({ methods: [{ id: 'a', name: 'A', skill: STUDY }, { id: 'b', name: 'B', skill: 'my-notes' }] }));
-  assert.deepEqual(new Settings(file).get().methods.map((x) => [x.steps.part, x.skill]), [[`${STUDY}-part`, undefined], ['my-notes', undefined]]);
-});
-
-test('a skill of the user’s from before the layers writes every step as before, with the prompt of each kind of unit', () => {
-  const data = tmp('data');
-  fs.mkdirSync(path.join(data, 'my-notes'));
-  fs.writeFileSync(path.join(data, 'my-notes', 'SKILL.md'), '---\nname: my-notes\ndescription: Mine.\nmetadata:\n  output: outline\n---\nBe brief.');
-  for (const l of ['section', 'chunk', 'combine', 'book']) fs.writeFileSync(path.join(data, 'my-notes', `${l}.md`), `Do ${l}. {{text}}`);
-  const skills = new Skills({ appDir: APP, dataDir: data });
-  const part = skills.compose('my-notes', 'part').recipe;
-  assert.deepEqual([part.layer, part.output, part.uses, part.prompt, part.system], ['legacy', 'outline', [], 'Do section. {{text}}', 'Be brief.']);
-  assert.deepEqual([skills.compose('my-notes', 'piece').recipe.output, skills.compose('my-notes', 'piece').recipe.prompt], ['notes', 'Do chunk. {{text}}']);
-  assert.ok(callFor(part).user.startsWith('Do section. <source>\nSome text.\n</source>'));
 });
 

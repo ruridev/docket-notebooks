@@ -5,9 +5,7 @@
 //             prompt.md        the step's request, filled in by the app ({{book_title}}, {{text}}, ...)
 //             register.json    how sentences end, per output language with a default; put where prompt.md writes {{register}}
 // Every SKILL.md says its layer, input, output and the skills it uses under metadata, and may say
-// max-output-tokens (a step). A skill written before the layers has no layer: its SKILL.md is the instructions
-// for every call, with section.md, chunk.md, combine.md and book.md as the request for each kind of unit and
-// register.json; it can still be any step's skill.
+// max-output-tokens (a step).
 //
 // A run writes one step and calls only the step skill, as /name with no tools, so the skills it uses can't be
 // opened from the run: the app gives their instructions with the request, each between <skill> markers, in
@@ -36,7 +34,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OUTPUTS } from './outputs.js';
-import { INPUTS, LAYERS, SLOTS, slotProblem } from './layers.js';
+import { INPUTS, LAYERS, slotProblem } from './layers.js';
 import { readJson, writeJson } from './store.js';
 
 export const LEVELS = ['section', 'chunk', 'combine', 'book'];
@@ -158,8 +156,7 @@ export function writeSkill(files, dest, { mode } = {}) {
 /**
  * { skill } or { problem: { code, file? } }. name: the skill's name in the app, the folder's unless given.
  * skill: { name, from, dir, plugin?, layer, title, description, input, output, uses, system (SKILL.md's
- * instructions), prompt (a step's prompt.md), prompts (a skill from before the layers: one per kind of unit),
- * register, maxOutputTokens? }.
+ * instructions), prompt (a step's prompt.md), register, maxOutputTokens? }.
  */
 export function readSkill(dir, from, name = path.basename(dir)) {
   let main;
@@ -187,16 +184,6 @@ export function readSkill(dir, from, name = path.basename(dir)) {
     register,
   };
   const layer = extra['docket-notebooks-layer'];
-  if (layer === undefined) {
-    const output = extra.output || 'notes';
-    if (!OUTPUTS[output]) return { problem: { code: 'bad_output' } };
-    const prompts = {};
-    for (const level of LEVELS) {
-      try { prompts[level] = readFile(dir, `${level}.md`).trim(); } catch { return { problem: { code: 'missing_file', file: `${level}.md` } }; }
-    }
-    return { skill: { ...base, layer: 'legacy', input: null, output, uses: [], prompts,
-      hash: { skill: hashOf(body, output, maxRaw), levels: Object.fromEntries(LEVELS.map((l) => [l, hashOf(prompts[l])])) } } };
-  }
   if (!LAYERS.includes(layer)) return { problem: { code: 'bad_layer' } };
   const input = extra['docket-notebooks-input'];
   const output = extra['docket-notebooks-output'];
@@ -280,11 +267,11 @@ export class Skills {
     const root = place !== 'app' && this.root(place);
     if (root) {
       const dirs = subdirs(root).map((n) => path.join(root, n));
-      // Only folders written as summary skills (a layer, or before the layers an output shape, in the metadata); others are for other work.
+      // Only folders written as summary skills (a layer in the metadata); others are for other work.
       for (const d of dirs) {
         try {
           const extra = parseFrontMatter(readFile(d, 'SKILL.md')).meta.metadata;
-          if (extra?.['docket-notebooks-layer'] || extra?.output) names.add(path.basename(d));
+          if (extra?.['docket-notebooks-layer']) names.add(path.basename(d));
         } catch { /* not a skill */ }
       }
     }
@@ -303,11 +290,6 @@ export class Skills {
     if (p) return { problem: { ...p, skill: name } };
     const own = { name, from: step.from, dir: step.dir, ...(step.plugin && { plugin: step.plugin }), title: step.title, layer: step.layer,
       ...(step.maxOutputTokens && { maxOutputTokens: step.maxOutputTokens }), system: step.system, register: step.register };
-    const level = SLOTS[slot].level;
-    if (step.layer === 'legacy') {
-      return { recipe: { ...own, output: slot === 'piece' ? 'notes' : step.output, prompt: step.prompts[level], uses: [],
-        hash: { skill: step.hash.skill, level: step.hash.levels[level], step: null } } };
-    }
     const uses = [];
     const add = (owner, names, layers, depth = 0) => {
       for (const n of names) {

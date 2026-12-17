@@ -1,7 +1,7 @@
 // Summary methods: a name, what it is for, a connection, a model, a step skill for each step and a language. They are
 // made on the settings page (server/settings.js). The fake method is added when DOCKET_NOTEBOOKS_FAKE_LLM
 // is set, for trying the app without a model.
-import { stepsOf } from './layers.js';
+import { appSteps } from './layers.js';
 
 export function listMethods(env = process.env, saved = []) {
   if (!env.DOCKET_NOTEBOOKS_FAKE_LLM) return saved;
@@ -10,7 +10,7 @@ export function listMethods(env = process.env, saved = []) {
     name: 'Fake',
     description: 'Placeholder notes, no model',
     connection: { kind: 'fake', delayMs: Number(env.DOCKET_NOTEBOOKS_FAKE_LLM_DELAY) || 1500 },
-    model: '', effort: '', steps: stepsOf({ skill: 'docket-notebooks-study-notes' }), language: 'auto',
+    model: '', effort: '', steps: appSteps('study-notes'), language: 'auto',
     contextTokens: Number(env.DOCKET_NOTEBOOKS_FAKE_LLM_CONTEXT) || 8192, maxOutputTokens: 2048, timeoutSec: 60,
   }];
 }

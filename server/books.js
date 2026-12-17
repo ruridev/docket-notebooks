@@ -153,22 +153,12 @@ export class Books {
 
   /**
    * Makes a book's contents again from its saved text, with the current rules and the model chosen for
-   * contents reading. The file's own outline comes from text/marks.json, or, for books added before it
-   * was kept, from the file when it is still there unchanged. same: whether they came out as before.
+   * contents reading, and the file's own outline kept in text/marks.json. same: whether they came out as before.
    */
   async rebuildContents(id) {
     const b = this.get(id);
     if (!b || b.status === 'unreadable') return { error: 'not_found' };
-    let marks = readJson(this.file(id, 'text', 'marks.json'), null);
-    if (!marks) {
-      marks = { kind: b.kind, outline: [] };
-      const ok = b.file.path && fs.existsSync(b.file.path) && (await sha256(b.file.path).catch(() => null)) === b.file.sha256;
-      if (ok) {
-        const doc = await extractFile(b.file.path, this.extractOpts);
-        if (doc.ok) marks = { kind: doc.kind, outline: doc.outline };
-      }
-      writeJson(this.file(id, 'text', 'marks.json'), marks);
-    }
+    const marks = readJson(this.file(id, 'text', 'marks.json'), { kind: b.kind, outline: [] });
     const toc = await this.contents(marks, readJson(this.file(id, 'text', 'pages.json'), []));
     const same = JSON.stringify(toc) === JSON.stringify(b.toc);
     this.update(id, (x) => { x.toc = toc; });

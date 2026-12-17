@@ -10,6 +10,7 @@ import { Work } from '../server/work.js';
 import { Skills, filesAs } from '../server/skills.js';
 import { Processor, MAX_TRIES, newTurns } from '../server/processor.js';
 import { Runs } from '../server/runs.js';
+import { appSteps } from '../server/layers.js';
 import { ProviderError } from '../server/providers/error.js';
 import { createFake } from '../server/providers/fake.js';
 import { ROOT } from './helpers.js';
@@ -17,7 +18,7 @@ import { makePdf, words } from './pdf.js';
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${name}-`));
 const quiet = { error() {}, warn() {}, log() {} };
-const METHOD = { id: 'm', name: 'Test', description: '', connection: { kind: 'test' }, model: '', effort: '', skill: 'docket-notebooks-study-notes', language: 'en', contextTokens: 8192, maxOutputTokens: 1024, timeoutSec: 60 };
+const METHOD = { id: 'm', name: 'Test', description: '', connection: { kind: 'test' }, model: '', effort: '', steps: appSteps('study-notes'), language: 'en', contextTokens: 8192, maxOutputTokens: 1024, timeoutSec: 60 };
 
 /** A library with one two-chapter book started; provider is what the processor calls. */
 async function setup({ provider = createFake(), waitCheck, pages, skillsOpts = {} } = {}) {
@@ -474,26 +475,6 @@ test('a level file changed since marks only the notes that level wrote as old', 
   assert.deepEqual(app.runs.oldUnits(book, app.work.plan(app.id)).map((u) => u.kind), ['book']);
 });
 
-test('notes from numbered skill versions are current when written with the last numbers, and old otherwise', async () => {
-  const app = await setup();
-  await runAll(app);
-  await app.processor.step();
-  // As a book, its plan and its results were kept before: one skill for the method, numbers, no hashes.
-  app.books.update(app.id, (b) => { b.method.skill = 'docket-notebooks-study-notes'; delete b.method.steps; });
-  const book = app.books.get(app.id);
-  const units = app.work.plan(app.id).units;
-  const numbered = (u, skillVersion, levelVersion) => {
-    const r = app.work.result(app.id, u.id);
-    delete r.skillHash; delete r.levelHash;
-    app.work.saveResult(app.id, u.id, { ...r, skillVersion, levelVersion });
-    delete u.skillHash; delete u.levelHash; delete u.registerHash;
-  };
-  numbered(units[0], 4, 1);
-  numbered(units[1], 3, 1);
-  numbered(units[2], 4, 2);
-  assert.deepEqual(app.runs.nodeStates(book), { n1: 'done', n2: 'old', book: 'done' });
-});
-
 test('a part that waits on a failed part says which one', async () => {
   const provider = { ...createFake(), async call(c) {
     if (/Part: Two/.test(c.user)) throw new ProviderError('permanent', 'refused');
@@ -568,18 +549,6 @@ test('a book whose skill is not there waits, without failing, and goes on once t
   app.books.update(app.id, (b) => { b.method.steps = steps; });
   await runAll(app);
   assert.ok(units(app).every((u) => u.status === 'done'));
-});
-
-test('at start, units an earlier version failed for good for a missing skill wait again, tries reset; other failures stay', async () => {
-  const app = await setup();
-  const plan = app.work.plan(app.id);
-  Object.assign(plan.units[0], { status: 'failed', fail: 'no_skill', tries: 2 });
-  Object.assign(plan.units[1], { status: 'failed', fail: 'timeout', tries: 3 });
-  app.work.savePlan(app.id);
-  const again = app.make();
-  const u = again.work.plan(app.id).units;
-  assert.deepEqual([u[0].status, u[0].fail, u[0].tries], ['pending', undefined, 0]);
-  assert.deepEqual([u[1].status, u[1].fail], ['failed', 'timeout']);
 });
 
 test('the processors of two workspaces take turns: never two steps at once', async () => {

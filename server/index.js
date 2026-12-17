@@ -8,7 +8,6 @@ import { createAuth } from './auth.js';
 import { Books } from './books.js';
 import { Work } from './work.js';
 import { Skills } from './skills.js';
-import { renameSkills } from './legacy.js';
 import { Processor, newTurns } from './processor.js';
 import { Runs } from './runs.js';
 import { listMethods } from './methods.js';
@@ -93,7 +92,6 @@ function serveStatic(req, res, pathname) {
 // ---------- workspaces ----------
 // Each workspace (workspaces.js) is a world of its own: bookshelf, settings, skills, records and a processor.
 // The account, the memory check and the turns of model calls are the PC's.
-workspaces.migrate(DATA_DIR);
 const app = new AppSettings(workspaces.appFile(DATA_DIR));
 const turns = newTurns();
 const worlds = new Map(); // id -> world
@@ -108,7 +106,6 @@ function openWorld({ id, name }) {
     appDir: path.join(ROOT, 'skills'), dataDir: path.join(dir, 'skills'), places: agentHomes(),
     where: () => settings.get().skillsFrom, installedFile: path.join(DATA_DIR, 'skills-installed.json'),
   });
-  renameSkills(settings, books);
   // A local LLM connection with no records folder of its own keeps them in the workspace's runs/.
   const withRuns = (c) => (c ? { ...c, defaultRunsDir: runsDir } : c);
   // A book keeps a copy of its method; its connection is the one in the settings now, when it is still

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Skills, LEVELS, APP_PREFIX, parseFrontMatter, fill, hashOf, folderHash, filesAs } from '../server/skills.js';
+import { Skills, APP_PREFIX, parseFrontMatter, fill, hashOf, folderHash, filesAs } from '../server/skills.js';
 import { SLOTS, SLOT_NAMES } from '../server/layers.js';
 import { OUTPUTS } from '../server/outputs.js';
 import { ROOT } from './helpers.js';
@@ -17,12 +17,15 @@ const STYLES = ['key-points', 'overview', 'study-notes', 'term-notes'];
 const steps = bundled.filter((s) => s.layer === 'step');
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `docket-notebooks-${name}-`));
 
-/** A skill folder of the app's form, with some files changed. */
+/** SKILL.md of a function skill, or of a step skill when uses names what it uses. */
+const skillMd = (name, { layer = 'function', input = 'material', output = 'markdown', uses = '', description = 'Mine.', body = 'Be brief.' } = {}) =>
+  `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  title: Mine\n  docket-notebooks-layer: ${layer}\n  docket-notebooks-input: ${input}\n  docket-notebooks-output: ${output}\n${uses ? `  docket-notebooks-uses: ${uses}\n` : ''}---\n${body}`;
+
+/** A function skill folder of the app's form, with some files changed. */
 function writeSkill(dir, name, files = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const all = {
-    'SKILL.md': `---\nname: ${name}\ndescription: Mine.\nmetadata:\n  title: Mine\n  output: markdown\n---\nBe brief.`,
-    ...Object.fromEntries(LEVELS.map((l) => [`${l}.md`, `Do ${l} in {{language}}. {{register}}`])),
+    'SKILL.md': skillMd(name),
     'register.json': '{ "default": "Plain." }',
     ...files,
   };
@@ -125,19 +128,21 @@ test('a hash ignores line endings and spaces at line ends; the description is no
   assert.notEqual(hashOf('a\nb'), hashOf('a\nc'));
   const dir = tmp('hash');
   writeSkill(path.join(dir, 'mine'), 'mine');
-  const before = new Skills({ appDir: dir }).get('docket-notebooks-mine').hash;
-  writeSkill(path.join(dir, 'mine'), 'mine', { 'SKILL.md': '---\r\nname: mine\r\ndescription: Other words.\r\nmetadata:\r\n  output: markdown\r\n---\r\nBe brief.  \r\n' });
-  assert.deepEqual(new Skills({ appDir: dir }).get('docket-notebooks-mine').hash, before);
-  writeSkill(path.join(dir, 'mine'), 'mine', { 'chunk.md': 'Do chunks differently. {{language}}' });
-  const after = new Skills({ appDir: dir }).get('docket-notebooks-mine').hash;
-  assert.equal(after.skill, before.skill);
-  assert.deepEqual(LEVELS.filter((l) => after.levels[l] !== before.levels[l]), ['chunk']);
+  const part = (files = {}) => writeSkill(path.join(dir, 'mine-part'), 'mine-part', { 'SKILL.md': skillMd('mine-part', { layer: 'step', input: 'part-text', uses: 'mine' }), 'prompt.md': 'Do it. {{text}}', ...files });
+  const hash = () => new Skills({ appDir: dir }).compose('docket-notebooks-mine-part', 'part').recipe.hash;
+  part();
+  const before = hash();
+  part({ 'SKILL.md': skillMd('mine-part', { layer: 'step', input: 'part-text', uses: 'mine', description: 'Other words.', body: 'Be brief.  ' }).replace(/\n/g, '\r\n') });
+  assert.deepEqual(hash(), before);
+  part({ 'prompt.md': 'Do it differently. {{text}}' });
+  const after = hash();
+  assert.deepEqual([after.skill === before.skill, after.level === before.level, after.step === before.step], [true, false, true]);
 });
 
 test('a skill is read from the chosen environment first, then data/skills, then the app', () => {
   const claude = tmp('claude');
   const data = tmp('data');
-  writeSkill(path.join(claude, 'skills', STUDY), STUDY, { 'SKILL.md': `---\nname: ${STUDY}\ndescription: Edited.\nmetadata:\n  output: notes\n---\nMy own rules.` });
+  writeSkill(path.join(claude, 'skills', STUDY), STUDY, { 'SKILL.md': skillMd(STUDY, { output: 'notes', description: 'Edited.', body: 'My own rules.' }) });
   writeSkill(path.join(data, 'docket-notebooks-overview'), 'docket-notebooks-overview');
   const place = { where: 'app' };
   const skills = new Skills({ appDir: APP, dataDir: data, places: { claude }, where: () => place.where });
@@ -151,11 +156,11 @@ test('a skill is read from the chosen environment first, then data/skills, then 
 
 test('a copy that can’t be used is passed over for the app’s skill, with the reason', () => {
   const claude = tmp('claude');
-  writeSkill(path.join(claude, 'skills', STUDY), STUDY, { 'combine.md': null });
-  writeSkill(path.join(claude, 'skills', 'docket-notebooks-overview'), 'docket-notebooks-overview', { 'SKILL.md': '---\nname: docket-notebooks-overview\nmetadata:\n  output: poem\n---\nx' });
+  writeSkill(path.join(claude, 'skills', `${STUDY}-part`), `${STUDY}-part`, { 'SKILL.md': skillMd(`${STUDY}-part`, { layer: 'step', input: 'part-text', uses: STUDY }) });
+  writeSkill(path.join(claude, 'skills', 'docket-notebooks-overview'), 'docket-notebooks-overview', { 'SKILL.md': skillMd('docket-notebooks-overview', { output: 'poem' }) });
   writeSkill(path.join(claude, 'skills', 'docket-notebooks-key-points'), 'someone-else');
   const skills = new Skills({ appDir: APP, places: { claude }, where: () => 'claude' });
-  assert.deepEqual([skills.get(STUDY).from, skills.get(STUDY).problem], ['app', { code: 'missing_file', file: 'combine.md' }]);
+  assert.deepEqual([skills.get(`${STUDY}-part`).from, skills.get(`${STUDY}-part`).problem], ['app', { code: 'missing_file', file: 'prompt.md' }]);
   assert.deepEqual(skills.get('docket-notebooks-overview').problem, { code: 'bad_output' });
   assert.deepEqual(skills.get('docket-notebooks-key-points').problem, { code: 'bad_name' });
   assert.equal(skills.get('docket-notebooks-term-notes').problem, undefined);

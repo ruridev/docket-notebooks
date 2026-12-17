@@ -1,4 +1,4 @@
-// Workspaces: the move of a data folder from before them, the list, and what each one keeps apart through the API.
+// Workspaces: the list, and what each one keeps apart through the API.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,27 +7,9 @@ import * as workspaces from '../server/workspaces.js';
 import { readJson } from '../server/store.js';
 import { startServer, tmpDir } from './helpers.js';
 
-test('a data folder from before workspaces moves into the default workspace, with memory kept for every workspace', () => {
-  const data = tmpDir('ws-migrate');
-  fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ connections: [{ id: 'c1', kind: 'claude', name: 'C' }], memory: { enabled: false } }));
-  fs.mkdirSync(path.join(data, 'books', 'b1'), { recursive: true });
-  fs.mkdirSync(path.join(data, 'skills', 'mine'), { recursive: true });
-  fs.writeFileSync(path.join(data, 'auth.json'), '{}');
-  assert.equal(workspaces.migrate(data), true);
-  const dir = workspaces.dataOf(data, 'default');
-  assert.ok(fs.existsSync(path.join(dir, 'books', 'b1')));
-  assert.ok(fs.existsSync(path.join(dir, 'skills', 'mine')));
-  assert.ok(fs.existsSync(path.join(data, 'auth.json')));
-  assert.deepEqual(readJson(path.join(dir, 'settings.json')), { connections: [{ id: 'c1', kind: 'claude', name: 'C' }] });
-  assert.deepEqual(readJson(workspaces.appFile(data)), { memory: { enabled: false } });
-  assert.deepEqual(workspaces.list(data), [{ id: 'default', name: 'Default' }]);
-  // Once moved, nothing moves again.
-  assert.equal(workspaces.migrate(data), false);
-});
-
 test('a workspace is made with a name, may start with another one’s settings, and can be renamed', () => {
   const data = tmpDir('ws-list');
-  workspaces.migrate(data);
+  fs.mkdirSync(workspaces.dataOf(data, 'default'), { recursive: true });
   fs.writeFileSync(path.join(workspaces.dataOf(data, 'default'), 'settings.json'), JSON.stringify({ connections: [{ id: 'c1', kind: 'claude', name: 'C' }], memory: { enabled: false } }));
   assert.throws(() => workspaces.create(data, { name: '  ' }), /invalid name/);
   assert.throws(() => workspaces.create(data, { name: 'x'.repeat(41) }), /invalid name/);

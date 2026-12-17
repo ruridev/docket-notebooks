@@ -12,8 +12,6 @@ import path from 'node:path';
 import { readJson, writeJson } from './store.js';
 
 export const DEFAULT_ID = 'default';
-// What lived directly under data/ before workspaces, and belongs to the default workspace now
-const MOVED = ['settings.json', 'books', 'skills', 'runs'];
 // Settings that are the same in every workspace
 export const APP_KEYS = ['memory'];
 const NAME_MAX = 40;
@@ -30,29 +28,6 @@ const omit = (obj, keys) => Object.fromEntries(Object.entries(obj).filter(([k]) 
 export function cleanName(name) {
   const n = String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   return n && n.length <= NAME_MAX ? n : null;
-}
-
-/**
- * Moves the data of a docket-notebooks without workspaces into the default workspace, and its PC-wide settings
- * into app.json. The list is written last, so a start that stops midway finishes the move next time; nothing is
- * deleted. Returns whether it ran.
- */
-export function migrate(dataDir, name = 'Default') {
-  if (fs.existsSync(registryFile(dataDir))) return false;
-  const dir = dataOf(dataDir, DEFAULT_ID);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const f of MOVED) {
-    const from = path.join(dataDir, f);
-    if (fs.existsSync(from) && !fs.existsSync(path.join(dir, f))) fs.renameSync(from, path.join(dir, f));
-  }
-  const settingsFile = path.join(dir, 'settings.json');
-  const saved = readJson(settingsFile, null);
-  if (saved) {
-    if (!fs.existsSync(appFile(dataDir))) writeJson(appFile(dataDir), pick(saved, APP_KEYS));
-    writeJson(settingsFile, omit(saved, APP_KEYS));
-  }
-  writeJson(registryFile(dataDir), { list: [{ id: DEFAULT_ID, name }] });
-  return true;
 }
 
 export function list(dataDir) {
