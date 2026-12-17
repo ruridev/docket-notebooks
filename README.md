@@ -29,7 +29,7 @@ Open the link the server prints and create your account. Add a book, then press 
 ## Before you use it
 
 - It listens on `127.0.0.1` only. Don't run it on a PC you share with other people.
-- It reads book files only from your home folder (or the folders you set), and never copies or changes them. Their text is kept in `data/`.
+- It reads only the book files you pick, and never changes them. Their text is kept in `data/`.
 - The text goes only to the model you set up. With Claude Code it goes to Anthropic, as with any Claude Code use.
 - Every model call leaves a record with the book's text in it, and the app never deletes it ([run records](docs/setup.md#run-records)).
 

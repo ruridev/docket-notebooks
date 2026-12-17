@@ -110,7 +110,7 @@ test('a step skill that stops fitting while a book is summarized makes the book 
   const data = tmp('data');
   const file = path.join(lib, 'book.pdf');
   fs.writeFileSync(file, makePdf({ pages: [{ lines: ['One', words(60, 1)] }, { lines: ['Two', words(60, 2)] }], outline: [{ title: 'One', page: 0 }, { title: 'Two', page: 1 }] }));
-  const books = new Books(path.join(data, 'books'), { roots: [lib] });
+  const books = new Books(path.join(data, 'books'));
   const { book } = await books.add(file);
   const work = new Work(path.join(data, 'books'));
   const skills = new Skills({ appDir: APP, dataDir: path.join(data, 'skills') });

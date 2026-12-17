@@ -56,7 +56,7 @@ test('each workspace has its own bookshelf and settings; memory is the same in a
   // A book added in the default workspace is not on the other one's shelf.
   const file = path.join(tmpDir('ws-book'), 'book.md');
   fs.writeFileSync(file, '# One\n\nSome text.\n');
-  assert.equal((await s.call('/api/books', { method: 'POST', body: { path: file } })).status, 201);
+  assert.equal((await s.upload(file)).status, 201);
   assert.equal((await s.call('/api/books')).data.books.length, 1);
   assert.equal((await s.call('/api/books', inW())).data.books.length, 0);
   // Connections are the workspace's; memory is the PC's.

@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { DATA_DIR, ROOT, WEB_DIR, agentHomes, allowedRoots, portFromArgs } from './paths.js';
+import { DATA_DIR, ROOT, WEB_DIR, agentHomes, portFromArgs } from './paths.js';
 import { createAuth } from './auth.js';
 import { Books } from './books.js';
 import { Work } from './work.js';
@@ -101,7 +101,7 @@ const worlds = new Map(); // id -> world
 function openWorld({ id, name }) {
   const dir = workspaces.dataOf(DATA_DIR, id);
   const runsDir = path.join(dir, 'runs');
-  const books = new Books(path.join(dir, 'books'), { roots: allowedRoots() });
+  const books = new Books(path.join(dir, 'books'));
   const work = new Work(path.join(dir, 'books'));
   const settings = new Settings(path.join(dir, 'settings.json'), app);
   const skills = new Skills({
@@ -171,7 +171,7 @@ async function handleApi(req, res, url) {
   // Every call is for the workspace the page shows (it sends the id); an unknown one gets the first.
   const w = worlds.get(String(req.headers['x-docket-workspace'] || '')) || worlds.values().next().value;
   const r = url.pathname === '/api/workspaces' ? await workspaceRoute(req, w, body)
-    : await w.books.route(req, url.pathname, body) || await w.runs.route(req, url.pathname, body) || await w.settingsRoute(req, url.pathname, body);
+    : await w.books.route(req, url.pathname) || await w.runs.route(req, url.pathname, body) || await w.settingsRoute(req, url.pathname, body);
   return r ? send(res, r.status, r.body) : send(res, 404, { error: 'not_found' });
 }
 

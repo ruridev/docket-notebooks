@@ -76,7 +76,7 @@ test('a book added without bookmarks gets its contents from the contents page, r
   fs.writeFileSync(file, makePdf({ pages: pdfPages }));
   const seen = [];
   const provider = { async check() {}, async call(c) { seen.push(c.user); return { json: { entries: [{ title: 'Chapter One', level: 1 }, { title: 'Chapter Two', level: 1 }] } }; } };
-  const books = new Books(path.join(lib, 'data'), { roots: [lib] });
+  const books = new Books(path.join(lib, 'data'));
   books.readToc = makeTocReader(() => ({ connection: { kind: 'test' }, model: 'm' }), () => provider);
   const { book: b } = await books.add(file);
   const toc = books.view(b.id).toc;
@@ -104,7 +104,7 @@ test('the contents are made again from the saved text with the current reader, a
   ] }));
   const marked = path.join(lib, 'marked.pdf');
   fs.writeFileSync(marked, makePdf({ pages: [{ lines: ['A', words(60, 3)] }, { lines: ['B', words(60, 4)] }], outline: [{ title: 'Alpha', page: 0 }, { title: 'Beta', page: 1 }] }));
-  const books = new Books(path.join(lib, 'data'), { roots: [lib] });
+  const books = new Books(path.join(lib, 'data'));
   const { book: p } = await books.add(plain);
   assert.equal(books.view(p.id).toc.source, 'headings');
   books.readToc = makeTocReader(() => ({ connection: { kind: 'test' }, model: 'm' }), () => ({

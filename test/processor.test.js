@@ -28,7 +28,7 @@ async function setup({ provider = createFake(), waitCheck, pages, skillsOpts = {
     pages: [{ lines: ['One', words(60, 1)] }, { lines: ['Two', words(60, 2)] }],
     outline: [{ title: 'One', page: 0 }, { title: 'Two', page: 1 }],
   }));
-  const books = new Books(dataDir, { roots: [lib] });
+  const books = new Books(dataDir);
   const { book } = await books.add(file);
   const clock = { t: Date.parse('2026-12-01T00:00:00Z') };
   const make = () => {

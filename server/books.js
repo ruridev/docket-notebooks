@@ -1,8 +1,9 @@
 // The registered books, in data/books/<id>/:
-//   book.json         what the file was (path, size, sha256), its title, table of contents and status
+//   book.json         what the file was (name, size, sha256), its title, table of contents and status
 //   text/pages.json   the text read from the file once; everything later works from this copy
 //   text/marks.json   the file's own outline (PDF bookmarks, Markdown headings), to make the contents again
-// The book file itself is never copied or changed.
+// The page sends the file the user picked (POST /api/books/file); it is read from a temporary copy that
+// is deleted right after, and the user's own file is never touched.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,8 @@ import { buildToc, looksScanned } from './toc.js';
 import { outlineFromHeadings } from './headings.js';
 
 const ID = /^[0-9a-f]{12}$/;
+// The largest file the page may send. Plain text is cut off sooner, in server/extract.js.
+export const MAX_UPLOAD = 512 * 1024 * 1024;
 
 function sha256(file) {
   return new Promise((resolve, reject) => {
@@ -20,16 +23,15 @@ function sha256(file) {
   });
 }
 
-const inside = (file, root) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
-
 /** What the book list and the book page show; the text stays on disk. */
 const summary = (b) => ({ id: b.id, title: b.title, status: b.status, addedAt: b.addedAt });
 
 export class Books {
-  /** dir: data/books. roots: folders a book file may be in. extract: options for server/extract.js. */
-  constructor(dir, { roots, extract = {} } = {}) {
+  /** dir: data/books. extract: options for server/extract.js. */
+  constructor(dir, { extract = {} } = {}) {
     this.dir = dir;
-    this.roots = roots.map((r) => { try { return fs.realpathSync(r); } catch { return path.resolve(r); } });
+    // Left from a send the server stopped in the middle of.
+    fs.rmSync(path.join(dir, '.incoming'), { recursive: true, force: true });
     this.extractOpts = extract;
     this.adding = new Set();
     // Set by the app: reads a PDF's contents page with the chosen model (server/tocreader.js).
@@ -61,25 +63,13 @@ export class Books {
     return b;
   }
 
-  /** Checks a path typed by the user: { file } (the real path) or { error }. */
-  checkPath(input) {
-    const raw = String(input ?? '').trim().replace(/^"(.*)"$/, '$1');
-    if (!raw || raw.length > 4096 || !path.isAbsolute(raw)) return { error: 'path' };
-    let real;
-    try { real = fs.realpathSync(raw); } catch { return { error: 'missing' }; }
-    let st;
-    try { st = fs.statSync(real); } catch { return { error: 'missing' }; }
-    if (!st.isFile()) return { error: 'missing' };
-    if (!KINDS[path.extname(real).toLowerCase()]) return { error: 'type' };
-    if (!this.roots.some((r) => inside(real, r))) return { error: 'outside' };
-    return { file: real, size: st.size, mtime: st.mtime.toISOString() };
-  }
-
-  /** Registers a file: reads its text once and makes the table of contents. { book } or { error }. */
-  async add(input) {
-    const checked = this.checkPath(input);
-    if (checked.error) return checked;
-    const { file, size, mtime } = checked;
+  /**
+   * Registers a file on this PC: reads its text once and makes the table of contents. name: the file's
+   * own name, for its kind and the title when the file has none. { book, existing? } or { error }.
+   */
+  async add(file, name = path.basename(file)) {
+    if (!KINDS[path.extname(name).toLowerCase()]) return { error: 'type' };
+    const size = fs.statSync(file).size;
     const hash = await sha256(file);
     const found = this.list().map((b) => this.get(b.id)).find((b) => b.file.sha256 === hash);
     if (found) return { book: summary(found), existing: true };
@@ -93,8 +83,8 @@ export class Books {
       const marks = { kind: doc.kind, outline: doc.outline };
       const book = {
         id,
-        title: doc.title || path.basename(file, path.extname(file)),
-        file: { path: file, size, sha256: hash, mtime },
+        title: doc.title || path.basename(name, path.extname(name)),
+        file: { name, size, sha256: hash },
         kind: doc.kind,
         pages: doc.pages.length,
         addedAt: new Date().toISOString(),
@@ -108,6 +98,44 @@ export class Books {
     } finally {
       this.adding.delete(hash);
     }
+  }
+
+  /**
+   * Adds the file the page sends as the request body, under the name it gives. The body goes to a
+   * temporary file in data/, removed once read.
+   */
+  async upload(req, name) {
+    name = path.basename(String(name || '').replace(/\\/g, '/'));
+    if (!name || name.length > 255 || !KINDS[path.extname(name).toLowerCase()]) return { error: 'type' };
+    if (Number(req.headers['content-length']) > MAX_UPLOAD) return { error: 'too_large' };
+    const dir = path.join(this.dir, '.incoming');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, crypto.randomBytes(8).toString('hex') + path.extname(name).toLowerCase());
+    try {
+      const saved = await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(tmp, { mode: 0o600 });
+        let size = 0;
+        req.on('data', (c) => {
+          size += c.length;
+          if (size > MAX_UPLOAD) { req.unpipe(out); out.destroy(); req.resume(); resolve(false); }
+        });
+        req.on('error', reject);
+        out.on('error', reject);
+        out.on('finish', () => resolve(true));
+        req.pipe(out);
+      });
+      if (!saved) return { error: 'too_large' };
+      return await this.add(tmp, name);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+
+  /** Removes a book and everything made from it. Its run records are not here and stay. */
+  remove(id) {
+    if (!this.get(id)) return false;
+    fs.rmSync(this.file(id), { recursive: true, force: true });
+    return true;
   }
 
   /**
@@ -134,7 +162,7 @@ export class Books {
     let marks = readJson(this.file(id, 'text', 'marks.json'), null);
     if (!marks) {
       marks = { kind: b.kind, outline: [] };
-      const ok = fs.existsSync(b.file.path) && (await sha256(b.file.path).catch(() => null)) === b.file.sha256;
+      const ok = b.file.path && fs.existsSync(b.file.path) && (await sha256(b.file.path).catch(() => null)) === b.file.sha256;
       if (ok) {
         const doc = await extractFile(b.file.path, this.extractOpts);
         if (doc.ok) marks = { kind: doc.kind, outline: doc.outline };
@@ -154,12 +182,12 @@ export class Books {
     return { ...summary(b), kind: b.kind, pages: b.pages, toc: b.toc, ...this.describe(b), ...this.details(b) };
   }
 
-  async route(req, pathname, body) {
+  async route(req, pathname) {
     if (pathname === '/api/books' && req.method === 'GET') {
       return { status: 200, body: { books: this.list().map((b) => ({ ...b, ...this.describe(b) })) } };
     }
-    if (pathname === '/api/books' && req.method === 'POST') {
-      const r = await this.add((await body())?.path);
+    if (pathname === '/api/books/file' && req.method === 'POST') {
+      const r = await this.upload(req, new URL(req.url, 'http://x').searchParams.get('name'));
       if (r.error) return { status: r.error === 'busy' ? 409 : 400, body: { error: r.error } };
       return { status: r.existing ? 200 : 201, body: r };
     }

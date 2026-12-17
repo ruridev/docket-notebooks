@@ -8,8 +8,8 @@ Please report security problems privately through [GitHub's private vulnerabilit
 
 ## What docket-notebooks reads, writes and sends
 
-- **Reads** the book files you add, once, and only `.pdf`, `.txt`, `.md` and `.markdown` files in your home folder or the folders in `DOCKET_NOTEBOOKS_ROOTS`. Links are followed before the path is checked.
-- **Writes** in `data/`: the account, the settings, each book's text, contents, notes and attempts with the model's raw answers. Book files are never copied or changed.
+- **Reads** only the book files you pick in the browser's file dialog, once, and only `.pdf`, `.txt`, `.md` and `.markdown` files. The page sends the file to the server, which reads it from a temporary copy in `data/` and deletes the copy right after. The server never opens a path on your PC for a book.
+- **Writes** in `data/`: the account, the settings, each book's text, contents, notes and attempts with the model's raw answers. Book files on your PC are never changed. Deleting a book removes all of this for it, but not its run records.
 - **Leaves a record of every model call**: in the workspace's folder under `data/workspaces/` for a local LLM, and where Claude Code keeps its own sessions, with the prompts (including the book's text) and the answers. docket-notebooks never deletes them ([run records](setup.md#run-records)).
 - **Sends** the books' text only to the model you set up. With a local LLM it goes to the model server in the connection. With Claude Code it goes to Anthropic, as with any Claude Code use. There is no telemetry.
 - **Agents' own files**: it never reads the agents' keys, history or settings. It never changes an agent's settings or installs the Claude Code plugin. It writes into an agent's skills folder only when you press **Copy to customise** or **Install in …**, and never over a skill you changed.
@@ -26,7 +26,6 @@ Please report security problems privately through [GitHub's private vulnerabilit
 
 ## What to set
 
-- Keep `DOCKET_NOTEBOOKS_ROOTS` to the folders your books are in, if your home folder holds more than you want the app to read.
 - To keep the books' text on this PC, use a local LLM whose model server runs on this PC.
 
 ## What a run can still do

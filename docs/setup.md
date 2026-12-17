@@ -22,7 +22,7 @@ How to install and run docket-notebooks. For an overview, see the [README](../RE
    ```
 
 2. Open the link the server prints (`Create the account: http://127.0.0.1:4630/?setup=...`) and create your account.
-3. Add a book with **Add a book** and its full path.
+3. Press **Add a book** and pick one or more files.
 4. On the book's page, press **Connect an AI**. The app looks for the Claude Code command and for a model server at the usual addresses (LM Studio `http://127.0.0.1:1234/v1`, Ollama `http://127.0.0.1:11434/v1`, llama-server `http://127.0.0.1:8080/v1`), or takes the address you type. Pick one, a model and the style of the notes. This makes a connection and a summary method, and uses the connection to read the contents pages of PDFs without bookmarks.
 
 You can make more summary methods later in **Settings › Summary methods**, and change connections, skills and contents reading under **Advanced**.
@@ -35,7 +35,6 @@ To update, stop docket-notebooks, run `git pull` and `npm install`, and start it
 | --- | --- | --- |
 | `--port=<n>` or `DOCKET_NOTEBOOKS_PORT` | `4630` | Port to listen on |
 | `DOCKET_NOTEBOOKS_DATA` | `./data` | Where the account, settings, the books' text and the notes are kept |
-| `DOCKET_NOTEBOOKS_ROOTS` | your home folder | Folders book files may be in, separated like `PATH` |
 | `DOCKET_NOTEBOOKS_FAKE_LLM` | not set | `1` offers a **Fake** summary method that writes placeholder notes, to try the app without a model |
 
 ## Claude Code

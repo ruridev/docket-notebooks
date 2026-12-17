@@ -6,12 +6,6 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const WEB_DIR = path.join(ROOT, 'web');
 export const DATA_DIR = path.resolve(process.env.DOCKET_NOTEBOOKS_DATA || path.join(ROOT, 'data'));
 
-/** Folders a book file may be in: DOCKET_NOTEBOOKS_ROOTS (separated like PATH), or the home folder. */
-export function allowedRoots(env = process.env) {
-  const list = (env.DOCKET_NOTEBOOKS_ROOTS || '').split(path.delimiter).map((s) => s.trim()).filter(Boolean);
-  return (list.length ? list : [os.homedir()]).map((p) => path.resolve(p));
-}
-
 export function portFromArgs(argv = process.argv) {
   const arg = argv.find((a) => a.startsWith('--port='));
   const v = Number(arg ? arg.slice(7) : process.env.DOCKET_NOTEBOOKS_PORT || 4630);

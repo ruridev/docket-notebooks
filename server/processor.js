@@ -178,6 +178,8 @@ export class Processor {
     } catch (e) {
       return this.failure(book, plan, unit, e, started);
     }
+    // Thrown away while the check ran: the book was deleted, or its contents are being made again.
+    if (this.work.plan(book.id) !== plan) return;
     unit.status = 'running';
     this.work.savePlan(book.id);
     const ctrl = new AbortController();

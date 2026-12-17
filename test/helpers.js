@@ -23,7 +23,7 @@ export async function startServer({ dataDir = tmpDir('data'), env = {} } = {}) {
   const proc = spawn(process.execPath, ['server/index.js', `--port=${port}`], {
     cwd: ROOT,
     // Claude Code and Agent Skills folders that aren't there, unless a test makes them: never the real ones.
-    env: { ...process.env, DOCKET_NOTEBOOKS_DATA: dataDir, DOCKET_NOTEBOOKS_ROOTS: os.tmpdir(), DOCKET_NOTEBOOKS_CLAUDE_DIR: path.join(dataDir, 'no-claude'), DOCKET_NOTEBOOKS_AGENTS_DIR: path.join(dataDir, 'no-agents'), ...env },
+    env: { ...process.env, DOCKET_NOTEBOOKS_DATA: dataDir, DOCKET_NOTEBOOKS_CLAUDE_DIR: path.join(dataDir, 'no-claude'), DOCKET_NOTEBOOKS_AGENTS_DIR: path.join(dataDir, 'no-agents'), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -39,16 +39,21 @@ export async function startServer({ dataDir = tmpDir('data'), env = {} } = {}) {
   const cookie = res.headers.get('set-cookie').split(';')[0];
   const token = (await res.json()).token;
 
-  async function call(p, { method = 'GET', body, headers = {} } = {}) {
+  // raw: bytes sent as they are, as the page sends a picked file.
+  async function call(p, { method = 'GET', body, raw, headers = {} } = {}) {
     const r = await fetch(base + p, {
       method,
       headers: { 'X-Docket-Notebooks': token, Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      body: body ? JSON.stringify(body) : undefined,
+      body: raw ?? (body ? JSON.stringify(body) : undefined),
     });
     let data = null;
     try { data = await r.json(); } catch { /* not json */ }
     return { status: r.status, data };
   }
 
-  return { base, call, cookie, token, dataDir, output: () => out, stop: () => proc.kill() };
+  /** Sends a file as the page does when it is picked to be added. */
+  const upload = (file, { name = path.basename(file), headers } = {}) =>
+    call(`/api/books/file?name=${encodeURIComponent(name)}`, { method: 'POST', raw: fs.readFileSync(file), headers });
+
+  return { base, call, upload, cookie, token, dataDir, output: () => out, stop: () => proc.kill() };
 }

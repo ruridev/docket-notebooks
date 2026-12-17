@@ -49,7 +49,7 @@ function toast(text) {
 let user = '';
 let books = null; // [{ id, title, status }]
 let book = null; // the open book: { id, title, status, toc }
-let modal = null; // { type: 'add', busy, error }
+let modal = null; // { type: 'add', busy, files } and the other dialogs
 let methods = null; // [{ id, name, description }]
 const ui = { node: null, method: null, startError: '', loaded: null, summary: null };
 
@@ -261,6 +261,8 @@ function renderBook() {
   $('#hdrTools').innerHTML = '';
   if (!book) { setMid(); main.innerHTML = ''; return; }
   setMid(`<span class="cur-name">${bookName(book)}</span>`);
+  const del = `<button class="btn" type="button" data-act="deleteAsk">${esc(tr('deleteBook'))}</button>`;
+  $('#hdrTools').innerHTML = del;
   if (book.status === 'unreadable') {
     main.innerHTML = `<div class="page"><p class="empty">${esc(tr('unreadable'))}</p></div>`;
     return;
@@ -272,7 +274,7 @@ function renderBook() {
       ${book.failedUnits ? `<button class="btn" type="button" data-act="retryFailed">${esc(tr('retryFailed'))}</button>` : ''}
       ${book.oldUnits ? `<button class="btn" type="button" data-act="resumOld">${esc(tr('resumOld'))}</button>` : ''}
       ${book.mixedUnits ? `<button class="btn" type="button" data-act="fixLanguage" title="${esc(tr('fixLanguageHelp'))}">${esc(tr('fixLanguage'))}</button>` : ''}
-      ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}`;
+      ${['running', 'paused'].includes(book.status) ? `<button class="btn btn-danger" type="button" data-act="cancelAsk">${esc(tr('cancelRun'))}</button>` : ''}${del}`;
   }
   if (started() && !ui.node) ui.node = 'book';
   const bookRow = started() ? `<ul class="tree"><li><button type="button" class="node top${ui.node === 'book' ? ' sel' : ''}" data-node="book"><span class="dot ${esc(book.nodes.book || '')}"></span><span class="t">${esc(tr('bookSummary'))}</span></button></li></ul>` : '';
@@ -379,6 +381,14 @@ function renderDialog() {
         <p class="help">${esc(tr(['outline', 'markdown'].includes(book.toc.source) ? 'remakeHelpMarks' : 'remakeHelp'))}</p>
         ${started() ? `<p class="help">${esc(tr('remakeHelpStarted'))}</p>` : ''}
         <div class="dlg-foot"><button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('remaking') : tr('remake'))}</button></div>
+      </div></form></div>`;
+    return;
+  }
+  if (modal.type === 'delete') {
+    $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('deleteBook'))}" id="deleteForm">
+      ${head(tr('deleteBook'))}<div class="dlg-body">
+        <p class="help">${esc(tr('deleteHelp', { title: book.title }))}</p>
+        <div class="dlg-foot"><button class="btn btn-danger" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(tr('deleteBook'))}</button></div>
       </div></form></div>`;
     return;
   }
@@ -552,33 +562,76 @@ async function submitSetup() {
   if (book) { methods = (await api('/api/methods')).data.methods || []; ui.method = m.id; renderBook(); }
 }
 
-// ---------- add a book ----------
+// ---------- add books ----------
+// Files are picked with the browser's file dialog (several at once) and sent one at a time; the list shows
+// where each one is. One new book opens at the end; with more, the shelf shows them.
+const BOOK_TYPES = '.pdf,.txt,.md,.markdown';
+
 function renderAdd() {
   if (!modal) { $('#modal').innerHTML = ''; return; }
+  const files = modal.files || [];
+  const done = files.length && !modal.busy;
+  const row = (f) => `<li class="add-file"><span class="add-name">${esc(f.name)}</span><span class="add-state st-${esc(f.state)}">${esc(f.state === 'error' ? f.error : tr(`add_${f.state}`))}</span></li>`;
   $('#modal').innerHTML = `<div class="overlay" data-overlay><form class="dlg add-dlg" role="dialog" aria-modal="true" aria-label="${esc(tr('addTitle'))}" id="addForm">
     <div class="dlg-head"><h2>${esc(tr('addTitle'))}</h2></div>
     <div class="dlg-body">
-      <label class="field">${esc(tr('addPath'))}<input id="addPath" class="mono" autocomplete="off" spellcheck="false" placeholder="${esc(tr('addPathHint'))}" value="${esc(modal.path || '')}" ${modal.busy ? 'disabled' : ''}></label>
-      ${modal.error ? `<p class="note err">${esc(modal.error)}</p>` : ''}
-      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr('cancel'))}</button>
-        <button class="btn btn-primary" type="submit" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('adding') : tr('addRun'))}</button></div>
+      <p class="help">${esc(tr('addHelp'))}</p>
+      <input id="addFiles" type="file" multiple accept="${BOOK_TYPES}" hidden>
+      ${files.length ? `<ul class="add-files">${files.map(row).join('')}</ul>` : ''}
+      <div class="dlg-foot"><button class="btn" type="button" data-act="close" ${modal.busy ? 'disabled' : ''}>${esc(tr(done ? 'close' : 'cancel'))}</button>
+        <button class="btn btn-primary" type="button" data-act="pickFiles" ${modal.busy ? 'disabled' : ''}>${esc(modal.busy ? tr('adding') : tr(done ? 'addMore' : 'addPick'))}</button></div>
     </div></form></div>`;
-  if (!modal.busy) $('#addPath').focus();
 }
 
-async function submitAdd() {
-  const path = $('#addPath').value.trim();
-  modal = { ...modal, path, busy: true, error: '' };
+async function addFiles(list) {
+  if (!list.length) return;
+  modal = { ...modal, busy: true, files: [...list].map((file) => ({ file, name: file.name, state: 'waiting' })) };
   renderAdd();
-  const r = await api('/api/books', { method: 'POST', body: { path } });
-  if (!r.ok) {
-    modal = { ...modal, busy: false, error: tr(`err_${r.data.error}`) === `err_${r.data.error}` ? tr('failed') : tr(`err_${r.data.error}`) };
-    return renderAdd();
+  for (const f of modal.files) {
+    f.state = 'adding';
+    renderAdd();
+    const r = await upload(f.file);
+    if (r.ok) { f.state = r.data.existing ? 'existing' : 'added'; f.id = r.data.book.id; }
+    else { f.state = 'error'; f.error = tr(`err_${r.data.error}`) === `err_${r.data.error}` ? tr('failed') : tr(`err_${r.data.error}`); }
+    renderAdd();
   }
-  modal = null;
+  const ok = modal.files.filter((f) => f.id);
+  if (modal.files.length === 1 && ok.length === 1) {
+    modal = null;
+    renderAdd();
+    if (ok[0].state === 'existing') toast(tr('already'));
+    location.hash = `#book/${ok[0].id}`;
+    return;
+  }
+  modal.busy = false;
   renderAdd();
-  if (r.data.existing) toast(tr('already'));
-  location.hash = `#book/${r.data.book.id}`;
+  if (route().view === 'books') render();
+}
+
+async function upload(file) {
+  const res = await fetch(`/api/books/file?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    headers: { [HEADER]: apiToken(), ...(workspaceId && { 'X-Docket-Workspace': workspaceId }), 'Content-Type': 'application/octet-stream' },
+    body: file,
+  }).catch(() => null);
+  if (!res) return { ok: false, data: { error: 'failed' } };
+  if (res.status === 401) return signedOut();
+  let data = {};
+  try { data = await res.json(); } catch { /* empty */ }
+  return { ok: res.ok, data };
+}
+
+// ---------- delete a book ----------
+async function submitDelete() {
+  modal.busy = true;
+  renderDialog();
+  const r = await api(`/api/books/${encodeURIComponent(book.id)}`, { method: 'DELETE' });
+  modal = null;
+  renderDialog();
+  if (!r.ok) return toast(tr('failed'));
+  toast(tr('deleted'));
+  book = null;
+  location.hash = '';
 }
 
 // ---------- settings (the same page as docket-gits: menu on the left, one pane at a time) ----------
@@ -1053,7 +1106,9 @@ document.addEventListener('click', async (e) => {
     case 'retry': return bookAction(`nodes/${encodeURIComponent(ui.node)}/retry`);
     case 'retryFailed': return retryFailed();
     case 'fixLanguage': return fixLanguage();
-    case 'add': modal = { type: 'add' }; return renderAdd();
+    case 'add': modal = { type: 'add' }; renderAdd(); return $('#addFiles').click();
+    case 'pickFiles': return $('#addFiles').click();
+    case 'deleteAsk': modal = { type: 'delete' }; return renderDialog();
     case 'setup': return openSetup();
     case 'close': modal = null; return renderDialog();
     case 'attempts': return openAttempts();
@@ -1074,12 +1129,14 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (modal?.type === 'setup' && e.target.dataset.setupModel !== undefined) { modal.model = e.target.value; return renderSetup(); }
+  if (e.target.id === 'addFiles') return addFiles(e.target.files);
   if (sd && e.target.dataset.skillsPlace !== undefined) return skillsCall('/api/skills/place', 'PUT', { place: e.target.value });
   if (sd && e.target.matches('select, input[type=checkbox]')) settingsInput(e.target, true);
 });
 
 document.addEventListener('submit', (e) => {
-  if (e.target.id === 'addForm') { e.preventDefault(); if (!modal?.busy) submitAdd(); }
+  if (e.target.id === 'addForm') e.preventDefault();
+  if (e.target.id === 'deleteForm') { e.preventDefault(); if (!modal?.busy) submitDelete(); }
   if (e.target.id === 'setupForm') { e.preventDefault(); if (!modal?.busy) submitSetup(); }
   if (e.target.id === 'wsForm') { e.preventDefault(); if (!modal?.busy) submitWs(); }
   if (e.target.id === 'remakeForm') { e.preventDefault(); if (!modal?.busy) submitRemake(); }
@@ -1096,7 +1153,7 @@ document.addEventListener('toggle', (e) => {
   if (key === 'skills-own' && e.target.open) renderSettings('skills');
 }, true);
 
-// Going to another page closes the add dialog, unless a file is being read (it then opens that book).
+// Going to another page closes a dialog, unless it is busy (books being added go on, and one opens at the end).
 window.addEventListener('hashchange', () => {
   if (modal && !modal.busy) { modal = null; renderDialog(); }
   render();

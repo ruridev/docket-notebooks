@@ -416,7 +416,19 @@ export class Runs {
     return { status: 200, body: { ok: true, same: r.same } };
   }
 
+  /** Deletes a book: its running call is stopped, and its text, contents and summaries are removed. */
+  remove(id) {
+    if (!this.books.get(id)) return { status: 404, body: { error: 'not_found' } };
+    this.processor.cancel(id);
+    this.processor.waits.delete(id);
+    this.work.dropPlan(id);
+    this.books.remove(id);
+    return { status: 200, body: { ok: true } };
+  }
+
   async route(req, pathname, body) {
+    const d = pathname.match(/^\/api\/books\/([^/]+)$/);
+    if (d && req.method === 'DELETE') return this.remove(d[1]);
     const t = pathname.match(/^\/api\/books\/([^/]+)\/contents$/);
     if (t && req.method === 'POST') return this.remakeContents(t[1]);
     const c = pathname.match(/^\/api\/books\/([^/]+)\/cancel$/);

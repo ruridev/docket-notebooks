@@ -4,7 +4,9 @@ How to use docket-notebooks once it runs. For installing, see [Setup](setup.md).
 
 ## Adding a book
 
-**Add a book** takes the full path of a PDF with a text layer, a `.txt` file or a Markdown file. The app reads its text once and works from that copy. Adding the same file again opens the book you already have. A scanned PDF without a text layer can't be summarized; there is no OCR.
+**Add a book** opens your browser's file dialog. Pick a PDF with a text layer, a `.txt` file or a Markdown file, or several at once; the list shows each one as it is read. The app reads each file's text once and works from that copy. Adding the same file again, under any name, gives the book you already have. A scanned PDF without a text layer can't be summarized; there is no OCR.
+
+**Delete book**, at the top of a book's page, removes the book from the app with its text, contents and summaries. It can't be undone. The file on your PC and the run records stay.
 
 ## Contents
 

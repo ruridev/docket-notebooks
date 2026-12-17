@@ -279,3 +279,11 @@ dl.about dd { margin: 0; }
 :root[data-theme="g6"] .dlg-head { background: #3a3a3a; color: var(--panel); }
 :root[data-theme="g6"] .settings-nav a.on { background: #3a3a3a; color: var(--panel); }
 :root[data-theme="g6"] :is(.theme-card.on, .radio.on) { outline: 2px solid var(--text); outline-offset: -2px; }
+/* Add books: one row per picked file, with where it stands */
+.add-files { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--border); border-radius: 6px; max-height: 280px; overflow: auto; }
+.add-file { display: flex; gap: 12px; align-items: baseline; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 13px; }
+.add-file:first-child { border-top: 0; }
+.add-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.add-state { flex: none; color: var(--muted); }
+.add-state.st-added { color: var(--ok); }
+.add-state.st-error { color: var(--danger); flex: 0 1 50%; text-align: right; }
